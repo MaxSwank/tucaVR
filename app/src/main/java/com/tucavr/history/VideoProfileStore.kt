@@ -1,6 +1,7 @@
 package com.tucavr.history
 
 import android.content.Context
+import android.os.Environment
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
@@ -30,22 +31,94 @@ data class VideoProfile(
  */
 class VideoProfileStore(
     private val profilesDir: File,
+    private val legacyDir: File? = null,
 ) {
     private val cache = ConcurrentHashMap<String, VideoProfile>()
 
-    constructor(context: Context) : this(File(context.filesDir, "video_profiles"))
+    constructor(context: Context) : this(
+        profilesDir = resolvePersistentProfilesDir(context),
+        legacyDir = File(context.filesDir, "video_profiles"),
+    ) {
+        migrateLegacyProfilesIfNeeded()
+    }
+
+    companion object {
+        private val USB_OTG_EPHEMERAL_ID_REGEX = Regex("^usb://otg_(\\d+)_(\\d+)_\\d+/(.*)$")
+
+        /**
+         * Strips Android's ephemeral USB `deviceId` from `usb://otg_<vid>_<pid>_<deviceId>/...`
+         * keys so replugging a USB drive or rebooting the headset always resolves to the same
+         * profile file.
+         */
+        fun normalizeKey(videoKey: String): String {
+            val match = USB_OTG_EPHEMERAL_ID_REGEX.matchEntire(videoKey) ?: return videoKey
+            val (vid, pid, relPath) = match.destructured
+            return "usb://otg_${vid}_${pid}/$relPath"
+        }
+
+        private fun resolvePersistentProfilesDir(context: Context): File {
+            val legacy = File(context.filesDir, "video_profiles")
+            val shared =
+                runCatching {
+                    val docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+                    File(File(docs, "tucaVR"), "video_profiles")
+                }.getOrNull()
+            if (shared != null) {
+                val ready =
+                    runCatching {
+                        if (!shared.exists()) shared.mkdirs()
+                        if (shared.exists() && shared.isDirectory) {
+                            val probe = File(shared, ".write_test")
+                            probe.writeText("ok")
+                            probe.delete()
+                            true
+                        } else {
+                            false
+                        }
+                    }.getOrDefault(false)
+                if (ready) return shared
+            }
+            return legacy
+        }
+    }
+
+    internal fun migrateLegacyProfilesIfNeeded() {
+        val src = legacyDir ?: return
+        if (src.canonicalPath == profilesDir.canonicalPath) return
+        if (!src.exists() || !src.isDirectory) return
+        runCatching {
+            if (!profilesDir.exists()) profilesDir.mkdirs()
+            val files = src.listFiles { f -> f.isFile && f.name.endsWith(".json") }.orEmpty()
+            for (legacyFile in files) {
+                val dest = File(profilesDir, legacyFile.name)
+                if (!dest.exists() || legacyFile.lastModified() > dest.lastModified()) {
+                    legacyFile.copyTo(dest, overwrite = true)
+                }
+            }
+        }
+    }
 
     fun profileFileFor(videoKey: String): File {
-        val digest = MessageDigest.getInstance("SHA-256").digest(videoKey.toByteArray(Charsets.UTF_8))
+        val canonicalKey = normalizeKey(videoKey)
+        val digest = MessageDigest.getInstance("SHA-256").digest(canonicalKey.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        return File(profilesDir, "$hex.json")
+    }
+
+    private fun rawProfileFileFor(rawKey: String): File {
+        val digest = MessageDigest.getInstance("SHA-256").digest(rawKey.toByteArray(Charsets.UTF_8))
         val hex = digest.joinToString("") { "%02x".format(it) }
         return File(profilesDir, "$hex.json")
     }
 
     fun load(videoKey: String): VideoProfile? {
         if (videoKey.isBlank()) return null
-        cache[videoKey]?.let { return it }
-        val file = profileFileFor(videoKey)
-        if (!file.exists() || !file.isFile) return null
+        val canonicalKey = normalizeKey(videoKey)
+        cache[canonicalKey]?.let { return it }
+        val file =
+            profileFileFor(canonicalKey).takeIf { it.exists() && it.isFile }
+                ?: rawProfileFileFor(videoKey).takeIf { canonicalKey != videoKey && it.exists() && it.isFile }
+                ?: return null
         return runCatching {
             val json = JSONObject(file.readText(Charsets.UTF_8))
             val rawFormat =
@@ -70,7 +143,7 @@ class VideoProfileStore(
             val safeStrength = if (rawStrength.isFinite()) rawStrength.coerceIn(0.0f, 1.0f) else 0.0f
             val profile =
                 VideoProfile(
-                    videoKey = json.optString("videoKey", videoKey),
+                    videoKey = canonicalKey,
                     title = json.optString("title", ""),
                     lastPlayedMs = json.optLong("lastPlayedMs", 0L).coerceAtLeast(0L),
                     durationMs = json.optLong("durationMs", 0L).coerceAtLeast(0L),
@@ -84,7 +157,7 @@ class VideoProfileStore(
                     colorTintStrength = safeStrength,
                     updatedAtMs = json.optLong("updatedAtMs", 0L).coerceAtLeast(0L),
                 )
-            cache[videoKey] = profile
+            cache[canonicalKey] = profile
             profile
         }.getOrNull()
     }
@@ -104,6 +177,7 @@ class VideoProfileStore(
         colorTintStrength: Float = load(videoKey)?.colorTintStrength ?: 0.0f,
         updatedAtMs: Long = System.currentTimeMillis(),
     ): VideoProfile {
+        val canonicalKey = normalizeKey(videoKey)
         val clampedPos = lastPlayedMs.coerceAtLeast(0L)
         val clampedDur = durationMs.coerceAtLeast(0L)
         val safeFormat = screenFormat?.takeIf { it >= 0 }
@@ -116,7 +190,7 @@ class VideoProfileStore(
         val safeStrength = if (colorTintStrength.isFinite()) colorTintStrength.coerceIn(0.0f, 1.0f) else 0.0f
         val profile =
             VideoProfile(
-                videoKey = videoKey,
+                videoKey = canonicalKey,
                 title = title,
                 lastPlayedMs = clampedPos,
                 durationMs = clampedDur,
@@ -130,7 +204,7 @@ class VideoProfileStore(
                 colorTintStrength = safeStrength,
                 updatedAtMs = updatedAtMs,
             )
-        cache[videoKey] = profile
+        cache[canonicalKey] = profile
         writeProfileToDisk(profile)
         return profile
     }

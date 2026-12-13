@@ -582,9 +582,15 @@ impl PlaybackController {
         if fmt3d == media_logic::format3d::Format3D::Flat2D
             && confidence == media_logic::format3d::DetectionConfidence::Default
         {
-            if let Some(promoted) = crate::format3d_detect::detect_visual_sample(&mut demuxer) {
-                fmt3d = promoted;
-            }
+            fmt3d = match crate::format3d_detect::detect_visual_sample(&mut demuxer) {
+                Some(
+                    promoted @ (media_logic::format3d::Format3D::OverUnderFull
+                    | media_logic::format3d::Format3D::OverUnderHalf),
+                ) => promoted,
+                // When screen format is not auto-detected (or only detected as generic SBS),
+                // default to 180° SBS instead of Flat SBS / Flat 2D.
+                _ => media_logic::format3d::Format3D::Vr180Sbs,
+            };
         }
         self.detected_screen_mode = fmt3d.to_screen_mode_index();
         self.initial_pose = pose;

@@ -103,4 +103,28 @@ class VideoProfileStoreTest {
         assertEquals(210f, loaded.colorTintHue, 1e-3f)
         assertEquals(0.35f, loaded.colorTintStrength, 1e-4f)
     }
+
+    @Test
+    fun `usb otg profiles survive ephemeral deviceId changes and legacy directory migration`() {
+        val legacyDir = tempFolder.newFolder("legacy_profiles")
+        val sharedDir = tempFolder.newFolder("shared_profiles")
+
+        val oldStore = VideoProfileStore(legacyDir)
+        oldStore.save(
+            videoKey = "usb://otg_5421_42371_1002/Movies/vr_clip.mp4",
+            title = "vr_clip.mp4",
+            lastPlayedMs = 95_000L,
+            durationMs = 400_000L,
+            screenFormat = 9,
+        )
+
+        val migratedStore = VideoProfileStore(profilesDir = sharedDir, legacyDir = legacyDir)
+        migratedStore.migrateLegacyProfilesIfNeeded()
+
+        // Same USB drive reconnected with a brand new Android deviceId (1002 -> 1009)
+        val loaded = migratedStore.load("usb://otg_5421_42371_1009/Movies/vr_clip.mp4")
+        assertNotNull(loaded)
+        assertEquals(95_000L, loaded!!.lastPlayedMs)
+        assertEquals(9, loaded.screenFormat)
+    }
 }
