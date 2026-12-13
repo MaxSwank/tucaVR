@@ -137,22 +137,54 @@ static void TestThumbstickControlsBothHands() {
     r = ResolveThumbstickActions(in, st, 0.016f);
     assert(r.zoomEnded);
 
-    // Grip + Stick Right -> Next Track (+1), even when isScreenGrabbed is true
+    // Grip (alone) + Stick Right -> Instant Next Track (+1), even when isScreenGrabbed is true
     in = {};
     in.hasActiveMedia = true;
     in.rightGripHeld = true;
     in.isScreenGrabbed = true;
     in.rightX = 0.85f;
     r = ResolveThumbstickActions(in, st, 0.016f);
-    assert(r.trackSkipDelta == 1 && ApproxEq(r.seekDeltaSeconds, 0.0f));
+    assert(r.trackSkipDelta == 1 && r.speedStepDelta == 0 && ApproxEq(r.seekDeltaSeconds, 0.0f));
 
-    // Secondary (non-pointer) Trigger + Stick Left -> Previous Track (-1) after cooldown
+    // Grip + Trigger together + Double-Tap Stick Right (within 0.35s) -> Speed Step Faster (+1), no track skip
+    in = {};
+    in.hasActiveMedia = true;
+    in.rightGripHeld = true;
+    in.rightTriggerHeld = true;
+    in.rightX = 0.9f;
+    r = ResolveThumbstickActions(in, st, 0.70f); // first tap
+    assert(r.speedStepDelta == 0 && r.trackSkipDelta == 0);
+    in.rightX = 0.0f;
+    r = ResolveThumbstickActions(in, st, 0.08f); // release stick
+    assert(r.speedStepDelta == 0 && r.trackSkipDelta == 0);
+    in.rightX = 0.9f;
+    r = ResolveThumbstickActions(in, st, 0.08f); // second tap -> speed +1!
+    assert(r.speedStepDelta == 1 && r.trackSkipDelta == 0);
+    in.rightX = 0.0f;
+    r = ResolveThumbstickActions(in, st, 0.40f);
+    assert(r.trackSkipDelta == 0 && r.speedStepDelta == 0);
+
+    // Grip + Trigger together + Double-Tap Stick Left (within 0.35s) -> Speed Step Slower (-1)
+    in = {};
+    in.hasActiveMedia = true;
+    in.leftGripHeld = true;
+    in.leftTriggerHeld = true;
+    in.rightX = -0.9f;
+    r = ResolveThumbstickActions(in, st, 0.05f);
+    assert(r.speedStepDelta == 0);
+    in.rightX = 0.0f;
+    r = ResolveThumbstickActions(in, st, 0.08f);
+    in.rightX = -0.9f;
+    r = ResolveThumbstickActions(in, st, 0.08f);
+    assert(r.speedStepDelta == -1 && r.trackSkipDelta == 0);
+
+    // Secondary (cross-hand) Trigger alone + Stick Left -> Instant Previous Track (-1) after cooldown
     in = {};
     in.hasActiveMedia = true;
     in.secondaryTriggerHeld = true;
     in.rightX = -0.9f;
     r = ResolveThumbstickActions(in, st, 0.70f);
-    assert(r.trackSkipDelta == -1 && ApproxEq(r.seekDeltaSeconds, 0.0f));
+    assert(r.trackSkipDelta == -1 && r.speedStepDelta == 0 && ApproxEq(r.seekDeltaSeconds, 0.0f));
 
     // Left Grip + Left Stick Down -> Volume Down
     in = {};

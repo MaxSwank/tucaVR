@@ -125,6 +125,28 @@ inline void NotifySkipTrack(AppState& state, int delta) {
     }
 }
 
+// Notifies Kotlin to step playback speed faster (+1) or slower (-1) and display the speed badge.
+inline void NotifyStepSpeed(AppState& state, int delta) {
+    if (delta == 0 || !state.app || !state.app->activity || !state.app->activity->vm) return;
+    JNIEnv* env = nullptr;
+    state.app->activity->vm->AttachCurrentThread(&env, nullptr);
+    if (!env) return;
+
+    jclass vrActivityClass = env->GetObjectClass(state.app->activity->clazz);
+    if (vrActivityClass) {
+        jmethodID method = env->GetStaticMethodID(
+            vrActivityClass,
+            "onNativeStepSpeed",
+            "(Lcom/tucavr/VRActivity;I)V");
+        if (method) {
+            env->CallStaticVoidMethod(vrActivityClass, method, state.app->activity->clazz, static_cast<jint>(delta));
+        } else {
+            env->ExceptionClear();
+        }
+        env->DeleteLocalRef(vrActivityClass);
+    }
+}
+
 // Timings de auto-hide/recenter — mesmos valores do caminho GLES
 // (vr_player_app.cpp: kUiAutoHideSeconds/kUiFadeDuration/kRecenterHoldSeconds).
 constexpr float kUiAutoHideSeconds = 6.5f;
@@ -1158,7 +1180,7 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
             state.triggerScreenGesture.Cancel();
         }
         const bool canUseTriggerScreenGesture =
-            (dispatchHitPanel == 0) && !state.isTouchDown && !keyboardActive && !state.bothHandsPinching && state.hasRay;
+            (dispatchHitPanel == 0) && !state.isTouchDown && !keyboardActive && !state.bothHandsPinching && state.hasRay && !state.isScreenGrabbed;
         const bool canDragWithTrigger = screenActive;
         const vrplayer::TriggerGestureResult trigGesture = vrplayer::UpdateTriggerScreenGesture(
             state.triggerScreenGesture,
@@ -1868,6 +1890,11 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
         // or holding Right Trigger while pushing Left Stick (independent of ShouldUseLeftPointer).
         const bool leftTrig = (triggerL.currentState == XR_TRUE);
         const bool rightTrig = (triggerR.currentState == XR_TRUE);
+        stickIn.leftTriggerHeld = leftTrig;
+        stickIn.rightTriggerHeld = rightTrig;
+        if ((stickIn.leftGripHeld || stickIn.rightGripHeld) && (leftTrig || rightTrig)) {
+            state.triggerScreenGesture.Cancel();
+        }
         const bool leftStickMoved = std::fabs(stickIn.leftX) >= vrplayer::kThumbstickDeadzone;
         const bool rightStickMoved = std::fabs(stickIn.rightX) >= vrplayer::kThumbstickDeadzone;
         stickIn.secondaryTriggerHeld =
@@ -1929,6 +1956,12 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
                  (int)stickIn.secondaryTriggerHeld);
             NotifySkipTrack(state, stickRes.trackSkipDelta);
             FireHaptic(state, activeHapticPath, 0.45f, 25000000 /* 25ms */);
+        }
+
+        if (stickRes.speedStepDelta != 0) {
+            LOGI("Input: Speed step triggered (delta=%d)", stickRes.speedStepDelta);
+            NotifyStepSpeed(state, stickRes.speedStepDelta);
+            FireHaptic(state, activeHapticPath, 0.35f, 20000000 /* 20ms */);
         }
 
         if (stickRes.zoomWidthDelta != 0.0f) {

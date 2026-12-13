@@ -52,6 +52,7 @@ class ColorAdjustModal(
         tintStrength: Float,
     ) -> Unit,
     private val onReset: () -> Unit,
+    private val onToggleOriginal: (showOriginal: Boolean) -> Unit,
     private val onDismiss: () -> Unit,
 ) : FrameLayout(context) {
     private var brightness: Float = initialBrightness.coerceIn(-0.5f, 0.5f)
@@ -60,6 +61,7 @@ class ColorAdjustModal(
     private var shadows: Float = initialShadows.coerceIn(-0.5f, 0.5f)
     private var tintHue: Float = ((initialTintHue % 360f) + 360f) % 360f
     private var tintStrength: Float = initialTintStrength.coerceIn(0.0f, 1.0f)
+    private var showingOriginal: Boolean = false
 
     private lateinit var brightnessSeek: SeekBar
     private lateinit var brightnessValue: TextView
@@ -69,6 +71,7 @@ class ColorAdjustModal(
     private lateinit var saturationValue: TextView
     private lateinit var shadowsSeek: SeekBar
     private lateinit var shadowsValue: TextView
+    private lateinit var originalBtn: VoidButton
     private lateinit var colorWheel: ColorWheelView
     private lateinit var colorSwatch: View
     private lateinit var wheelReadout: TextView
@@ -79,15 +82,17 @@ class ColorAdjustModal(
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         setBackgroundColor(Color.TRANSPARENT)
         isClickable = true
-        setOnClickListener { onDismiss() }
+        setOnClickListener { dismissRestoringAdjusted() }
 
-        val panelWidth = VoidTheme.dpToPx(context, 980f)
+        // Positioned off to the right edge so the center of the video stays unobstructed.
+        val panelWidth = VoidTheme.dpToPx(context, 640f)
         val panel =
             LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams =
                     LayoutParams(panelWidth, LayoutParams.WRAP_CONTENT).apply {
-                        gravity = Gravity.CENTER
+                        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                        rightMargin = VoidTheme.dpToPx(context, 16f)
                     }
                 background =
                     GradientDrawable().apply {
@@ -95,7 +100,7 @@ class ColorAdjustModal(
                         cornerRadius = VoidTheme.dp(context, 16f)
                         setStroke(VoidTheme.dpToPx(context, VoidTheme.borderWidthDp), VoidTheme.colorBorder)
                     }
-                val pad = VoidTheme.dpToPx(context, 24f)
+                val pad = VoidTheme.dpToPx(context, 20f)
                 setPadding(pad, pad, pad, pad)
                 isClickable = true
                 setOnClickListener { /* Consume click inside card */ }
@@ -137,6 +142,26 @@ class ColorAdjustModal(
             }
         header.addView(title)
 
+        originalBtn =
+            VoidButton(
+                context,
+                VoidButtonStyle.SECONDARY,
+                isCompact = true,
+            ).apply {
+                text = context.getString(R.string.color_modal_original)
+                textSize = 16f
+                minimumWidth = VoidTheme.dpToPx(context, 110f)
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        VoidTheme.dpToPx(context, 44f),
+                    ).apply {
+                        rightMargin = VoidTheme.dpToPx(context, 10f)
+                    }
+                setOnClickListener { toggleOriginalPreview() }
+            }
+        header.addView(originalBtn)
+
         val resetBtn =
             VoidButton(
                 context,
@@ -144,20 +169,20 @@ class ColorAdjustModal(
                 isCompact = true,
             ).apply {
                 text = context.getString(R.string.color_modal_reset)
-                textSize = 18f
-                minimumWidth = VoidTheme.dpToPx(context, 120f)
+                textSize = 16f
+                minimumWidth = VoidTheme.dpToPx(context, 96f)
                 layoutParams =
                     LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
-                        VoidTheme.dpToPx(context, 48f),
+                        VoidTheme.dpToPx(context, 44f),
                     ).apply {
-                        rightMargin = VoidTheme.dpToPx(context, 14f)
+                        rightMargin = VoidTheme.dpToPx(context, 10f)
                     }
                 setOnClickListener { resetAll() }
             }
         header.addView(resetBtn)
 
-        val closeSize = VoidTheme.dpToPx(context, 48f)
+        val closeSize = VoidTheme.dpToPx(context, 44f)
         val closeBtn =
             VoidIconButton(
                 context,
@@ -167,7 +192,7 @@ class ColorAdjustModal(
                 isTransparent = true,
             ).apply {
                 layoutParams = LinearLayout.LayoutParams(closeSize, closeSize)
-                setOnClickListener { onDismiss() }
+                setOnClickListener { dismissRestoringAdjusted() }
             }
         header.addView(closeBtn)
         panel.addView(header)
@@ -311,7 +336,7 @@ class ColorAdjustModal(
         wheelHeader.addView(wheelReadout)
         wheelCol.addView(wheelHeader)
 
-        val wheelSize = VoidTheme.dpToPx(context, 240f)
+        val wheelSize = VoidTheme.dpToPx(context, 190f)
         colorWheel =
             ColorWheelView(context).apply {
                 layoutParams = LinearLayout.LayoutParams(wheelSize, wheelSize)
@@ -434,7 +459,26 @@ class ColorAdjustModal(
             }
     }
 
+    private fun toggleOriginalPreview() {
+        showingOriginal = !showingOriginal
+        originalBtn.style = if (showingOriginal) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY
+        onToggleOriginal(showingOriginal)
+    }
+
+    private fun dismissRestoringAdjusted() {
+        if (showingOriginal) {
+            showingOriginal = false
+            originalBtn.style = VoidButtonStyle.SECONDARY
+            onToggleOriginal(false)
+        }
+        onDismiss()
+    }
+
     private fun emitChange() {
+        if (showingOriginal) {
+            showingOriginal = false
+            originalBtn.style = VoidButtonStyle.SECONDARY
+        }
         onChanged(brightness, contrast, saturation, shadows, tintHue, tintStrength)
     }
 
@@ -477,6 +521,10 @@ class ColorAdjustModal(
     }
 
     private fun resetAll() {
+        if (showingOriginal) {
+            showingOriginal = false
+            originalBtn.style = VoidButtonStyle.SECONDARY
+        }
         syncValues(0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f)
         onReset()
     }

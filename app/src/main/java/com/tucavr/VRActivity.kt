@@ -1089,6 +1089,16 @@ class VRActivity : NativeActivity() {
             }
         }
 
+        @JvmStatic
+        fun onNativeStepSpeed(
+            activity: VRActivity,
+            delta: Int,
+        ) {
+            activity.runOnUiThread {
+                activity.stepPlaybackSpeed(delta)
+            }
+        }
+
         private const val PICK_VIDEO_REQUEST_CODE = 1001
         private const val PICK_ENVIRONMENT_REQUEST_CODE = 1002
         private const val PICK_LUT_REQUEST_CODE = 1003
@@ -1878,6 +1888,21 @@ class VRActivity : NativeActivity() {
         private set
     private var lastProfileSaveAtMs: Long = 0L
 
+    fun previewOriginalColors(showOriginal: Boolean) {
+        if (showOriginal) {
+            nativeSetColorAdjustments(0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f)
+        } else {
+            nativeSetColorAdjustments(
+                activeVideoBrightness,
+                activeVideoContrast,
+                activeVideoSaturation,
+                activeVideoShadows,
+                activeVideoTintHue,
+                activeVideoTintStrength,
+            )
+        }
+    }
+
     fun onVideoColorAdjustmentsChanged(
         brightness: Float,
         contrast: Float,
@@ -1923,6 +1948,20 @@ class VRActivity : NativeActivity() {
         activeVideoPlaybackSpeed = if (speed.isFinite() && speed in 0.25f..4.0f) speed else 1.0f
         val key = activeVideoProfileKey ?: return
         videoProfileStore.updatePlaybackSpeed(key, activeVideoProfileTitle, activeVideoPlaybackSpeed)
+    }
+
+    fun stepPlaybackSpeed(delta: Int) {
+        if (delta == 0) return
+        val presets = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+        val currentIdx =
+            presets.indices.minByOrNull { kotlin.math.abs(presets[it] - activeVideoPlaybackSpeed) }
+                ?: presets.indexOf(1.0f)
+        val nextIdx = (currentIdx + delta).coerceIn(0, presets.lastIndex)
+        val newSpeed = presets[nextIdx]
+        nativeSetSpeed(newSpeed)
+        onVideoPlaybackSpeedChanged(newSpeed)
+        controlsPresentation?.syncPlaybackSpeed(newSpeed)
+        modalPresentation?.showSpeedBadge(newSpeed)
     }
 
     private fun onVideoProfileProgress(

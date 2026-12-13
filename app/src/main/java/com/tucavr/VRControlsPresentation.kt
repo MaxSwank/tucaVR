@@ -438,6 +438,9 @@ class VRControlsPresentation(
             onReset = {
                 activity.onVideoColorAdjustmentsChanged(0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f)
             },
+            onToggleOriginal = { showOriginal ->
+                activity.previewOriginalColors(showOriginal)
+            },
             onDismiss = { dismissOpenPopup() },
         )
 

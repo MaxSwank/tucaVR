@@ -40,12 +40,24 @@ object UsbOtgManager {
     const val ACTION_USB_PERMISSION = "com.tucavr.USB_PERMISSION"
     const val USB_PATH_PREFIX = "usb://"
 
+    internal fun debugLog(msg: String) {
+        Log.i(TAG, msg)
+        runCatching {
+            val dir = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOCUMENTS), "tucaVR")
+            if (!dir.exists()) dir.mkdirs()
+            val logFile = java.io.File(dir, "usb_debug.log")
+            val ts = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+            logFile.appendText("$ts $msg\n")
+        }
+    }
+
     private data class MountedOtgVolume(
         val id: String,
         val device: UsbMassStorageDevice,
         val label: String,
         val rootFile: UsbFile,
         val readLock: Any = Any(),
+        val fileCache: ConcurrentHashMap<String, UsbFile> = ConcurrentHashMap(),
     )
 
     private val mountedOtg = ConcurrentHashMap<String, MountedOtgVolume>()
@@ -429,10 +441,12 @@ object UsbOtgManager {
                     lastFailedMountMs.remove(id)
                     mountedOtg[id] = MountedOtgVolume(id = id, device = msd, label = volLabel, rootFile = fs.rootDirectory)
                     Log.i(TAG, "Mounted USB OTG drive '$volLabel' ($id), capacity=${fs.capacity} (out of ${partitions.size} partitions)")
+                    debugLog("MOUNT OK: '$volLabel' ($id) cap=${fs.capacity} parts=${partitions.size}")
                     return true
                 } catch (e: Exception) {
                     lastError = e
                     Log.w(TAG, "USB OTG mount attempt $attempt failed for $id: ${e.message}")
+                    debugLog("MOUNT FAIL attempt=$attempt id=$id err=${e.javaClass.simpleName}: ${e.message}")
                     runCatching { msd.close() }
                     if (attempt == 1) {
                         Thread.sleep(300)
@@ -482,41 +496,75 @@ object UsbOtgManager {
     ): List<MediaEntry> =
         withContext(Dispatchers.IO) {
             val (driveId, relPath) = parseUsbPath(usbPath) ?: return@withContext emptyList()
-            if (!ensureMounted(context, driveId)) return@withContext emptyList()
-            val volume = mountedOtg[driveId] ?: return@withContext emptyList()
-            val targetDir = resolveUsbFile(volume, relPath) ?: return@withContext emptyList()
-            if (!targetDir.isDirectory) return@withContext emptyList()
-
-            val children =
-                synchronized(volume.readLock) {
-                    runCatching { targetDir.listFiles() }.getOrNull().orEmpty()
-                }
-            children.mapNotNull { child ->
-                val name = child.name
-                if (name.startsWith(".")) return@mapNotNull null
-                val type =
-                    if (child.isDirectory) {
-                        MediaType.DIRECTORY
-                    } else {
-                        val ext = name.substringAfterLast('.', "")
-                        mediaTypeForExtension(ext) ?: return@mapNotNull null
+            for (attempt in 1..2) {
+                if (!ensureMounted(context, driveId)) return@withContext emptyList()
+                val volume = mountedOtg[driveId] ?: return@withContext emptyList()
+                val targetDir = resolveUsbFile(volume, relPath)
+                if (targetDir == null || !targetDir.isDirectory) {
+                    debugLog("listUsbDirectory('$usbPath') attempt=$attempt: targetDir NOT FOUND (rel='$relPath' isDir=${targetDir?.isDirectory})")
+                    if (attempt == 1) {
+                        remountVolume(driveId)
+                        continue
                     }
-                val childRel = if (relPath.isEmpty()) name else "$relPath/$name"
-                MediaEntry(
-                    name = name,
-                    path = buildUsbPath(driveId, childRel),
-                    sizeBytes = if (child.isDirectory) 0L else runCatching { child.length }.getOrDefault(0L),
-                    lastModified = runCatching { child.lastModified() }.getOrDefault(0L),
-                    type = type,
-                    format3DHint =
-                        if (type == MediaType.VIDEO) {
-                            MediaFilterEngine.detectFormat3DFromFilename(name)
-                        } else {
-                            Format3DType.FLAT_2D
-                        },
-                )
+                    return@withContext emptyList()
+                }
+
+                val childrenResult =
+                    synchronized(volume.readLock) {
+                        runCatching { targetDir.listFiles() }
+                    }
+                if (childrenResult.isFailure) {
+                    val ex = childrenResult.exceptionOrNull()
+                    Log.e(TAG, "listUsbDirectory('$usbPath') attempt $attempt failed", ex)
+                    debugLog("listUsbDirectory('$usbPath') attempt=$attempt EXCEPTION: ${ex?.javaClass?.name}: ${ex?.message}")
+                    if (attempt == 1) {
+                        remountVolume(driveId)
+                        continue
+                    }
+                    return@withContext emptyList()
+                }
+
+                val children = childrenResult.getOrNull().orEmpty()
+                val sampleNames = children.take(5).joinToString(",") { "${it.name}(dir=${it.isDirectory})" }
+                val entries =
+                    children.mapNotNull { child ->
+                        val name = child.name
+                        if (name.startsWith(".")) return@mapNotNull null
+                        val type =
+                            if (child.isDirectory) {
+                                MediaType.DIRECTORY
+                            } else {
+                                val ext = name.substringAfterLast('.', "")
+                                mediaTypeForExtension(ext) ?: return@mapNotNull null
+                            }
+                        val childRel = if (relPath.isEmpty()) name else "$relPath/$name"
+                        val childUsbPath = buildUsbPath(driveId, childRel)
+                        volume.fileCache[childUsbPath] = child
+                        MediaEntry(
+                            name = name,
+                            path = childUsbPath,
+                            sizeBytes = if (child.isDirectory) 0L else runCatching { child.length }.getOrDefault(0L),
+                            lastModified = runCatching { child.lastModified() }.getOrDefault(0L),
+                            type = type,
+                            format3DHint =
+                                if (type == MediaType.VIDEO) {
+                                    MediaFilterEngine.detectFormat3DFromFilename(name)
+                                } else {
+                                    Format3DType.FLAT_2D
+                                },
+                        )
+                    }
+                debugLog("listUsbDirectory('$usbPath'): raw=${children.size} media=${entries.size} sample=[$sampleNames]")
+                return@withContext entries
             }
+            emptyList()
         }
+
+    private fun remountVolume(driveId: String) {
+        val removed = mountedOtg.remove(driveId)
+        removed?.let { runCatching { it.device.close() } }
+        lastFailedMountMs.remove(driveId)
+    }
 
     suspend fun openStreamUrl(
         context: Context,
@@ -526,9 +574,11 @@ object UsbOtgManager {
             val (driveId, relPath) = parseUsbPath(usbPath) ?: return@withContext null
             if (!ensureMounted(context, driveId)) return@withContext null
             val volume = mountedOtg[driveId] ?: return@withContext null
-            val file = resolveUsbFile(volume, relPath) ?: return@withContext null
+            val file = volume.fileCache[usbPath] ?: resolveUsbFile(volume, relPath) ?: return@withContext null
             if (file.isDirectory) return@withContext null
-            UsbHttpStreamer.registerAndGetUrl(file, volume.readLock)
+            val url = UsbHttpStreamer.registerAndGetUrl(file, volume.readLock)
+            debugLog("openStreamUrl('$usbPath') -> $url (len=${file.length})")
+            url
         }
 
     suspend fun deleteUsbFile(
@@ -562,10 +612,27 @@ object UsbOtgManager {
         relativePath: String,
     ): UsbFile? {
         if (relativePath.isEmpty()) return volume.rootFile
+        val fullPath = buildUsbPath(volume.id, relativePath)
+        volume.fileCache[fullPath]?.let { return it }
         synchronized(volume.readLock) {
             var current: UsbFile = volume.rootFile
+            var builtRel = ""
             for (segment in relativePath.split('/').filter { it.isNotEmpty() }) {
-                current = runCatching { current.search(segment) }.getOrNull() ?: return null
+                builtRel = if (builtRel.isEmpty()) segment else "$builtRel/$segment"
+                val segPath = buildUsbPath(volume.id, builtRel)
+                val cached = volume.fileCache[segPath]
+                if (cached != null) {
+                    current = cached
+                    continue
+                }
+                val found =
+                    runCatching {
+                        current.listFiles().firstOrNull { it.name.equals(segment, ignoreCase = true) }
+                    }.onFailure { e ->
+                        debugLog("resolveUsbFile FAIL seg='$segment' rel='$relativePath': ${e.javaClass.simpleName}: ${e.message}")
+                    }.getOrNull()
+                current = found ?: return null
+                volume.fileCache[segPath] = current
             }
             return current
         }

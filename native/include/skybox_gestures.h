@@ -15,9 +15,10 @@ constexpr float kThumbstickDeadzone = 0.20f;
 constexpr float kSeekJumpSeconds = 10.0f;
 constexpr float kSeekRepeatSeconds = 0.45f;
 constexpr float kScrubHoldThresholdSeconds = 2.0f;
-constexpr float kScrubStepIntervalSeconds = 0.16f;
-constexpr float kScrubMaxSpeedSecPerSec = 6.0f;
+constexpr float kScrubStepIntervalSeconds = 0.18f;
+constexpr float kScrubMaxSpeedSecPerSec = 18.0f;
 constexpr float kTrackSkipRepeatSeconds = 0.65f;
+constexpr float kSkipDoubleTapWindowSeconds = 0.35f;
 constexpr float kZoomSpeedMetersPerSec = 1.6f;
 constexpr float kSphereZoomSpeedPerSec = 0.9f;
 constexpr float kMinSphereZoom = 0.6f;
@@ -198,6 +199,8 @@ struct ThumbstickInput {
     float rightY = 0.0f;
     bool leftGripHeld = false;
     bool rightGripHeld = false;
+    bool leftTriggerHeld = false;
+    bool rightTriggerHeld = false;
     bool secondaryTriggerHeld = false;
     bool leftScrollingPanel = false;
     bool rightScrollingPanel = false;
@@ -211,7 +214,10 @@ struct ThumbstickInput {
 struct ThumbstickActionState {
     float seekCooldown = 0.0f;
     float trackSkipCooldown = 0.0f;
-    int horizontalHoldDir = 0; // -1 = left, +1 = right, 0 = neutral
+    int prevSkipStickDir = 0;   // -1 = left, +1 = right, 0 = neutral while holding Secondary
+    int pendingSkipDir = 0;     // Armed single-tap track skip awaiting possible double-tap
+    float pendingSkipTimer = 0.0f;
+    int horizontalHoldDir = 0;  // -1 = left, +1 = right, 0 = neutral
     float horizontalHoldTime = 0.0f;
     bool isScrubbing = false;
     float scrubStepCooldown = 0.0f;
@@ -226,6 +232,7 @@ struct ThumbstickActionResult {
     bool scrubEnded = false;        // True on the frame the stick is released from scrub mode
     float scrubDeltaSeconds = 0.0f; // Non-zero scrub step while isScrubbing (+ forward, - backward)
     int trackSkipDelta = 0;         // +1 = next track, -1 = previous track
+    int speedStepDelta = 0;         // +1 = next faster speed, -1 = next slower speed (Secondary + double-tap L/R)
     float zoomWidthDelta = 0.0f;    // Delta in meters to apply to flat/curved screen bound width
     float sphereZoomDelta = 0.0f;   // Delta in zoom factor to apply to 180/360/fisheye sphere zoom
     bool zoomEnded = false;         // True when user releases zoom stick (persist transform)
@@ -272,12 +279,48 @@ inline ThumbstickActionResult ResolveThumbstickActions(const ThumbstickInput &in
     const float ay = (rightMagSq >= leftMagSq) ? ry : ly;
 
     const bool anyGrip = in.leftGripHeld || in.rightGripHeld;
-    const bool skipModifier = anyGrip || in.secondaryTriggerHeld;
+    const bool anyTrigger = in.leftTriggerHeld || in.rightTriggerHeld;
+    // Speed gesture requires BOTH Secondary (Grip) AND Trigger held simultaneously + double-tap L/R.
+    const bool speedModifier = anyGrip && anyTrigger;
+    const bool skipModifier = !speedModifier && (anyGrip || in.secondaryTriggerHeld);
     const bool screenActive = in.hasActiveMedia || in.photoActive;
     out.anyStickActive = (ax != 0.0f || ay != 0.0f);
 
-    // Secondary trigger (Grip or non-pointer trigger) + horizontal stick ALWAYS skips tracks,
-    // even if the controller happens to be pointing at the screen.
+    // Expire pending speed double-tap window if time runs out or modifier is released.
+    if (state.pendingSkipDir != 0) {
+        state.pendingSkipTimer += safeDt;
+        if (!speedModifier || state.pendingSkipTimer >= kSkipDoubleTapWindowSeconds) {
+            state.pendingSkipDir = 0;
+            state.pendingSkipTimer = 0.0f;
+        }
+    }
+
+    // Secondary (Grip) + Trigger + double-tap horizontal stick -> Step playback speed slower / faster.
+    if (out.anyStickActive && speedModifier && std::fabs(ax) >= std::fabs(ay)) {
+        stopHorizontalHold();
+        if (state.wasZooming) {
+            state.wasZooming = false;
+            out.zoomEnded = true;
+        }
+        const int dir = (ax > 0.0f) ? 1 : -1;
+        if (dir != state.prevSkipStickDir) {
+            if (in.hasActiveMedia) {
+                if (state.pendingSkipDir == dir && state.pendingSkipTimer < kSkipDoubleTapWindowSeconds) {
+                    out.speedStepDelta = dir;
+                    state.pendingSkipDir = 0;
+                    state.pendingSkipTimer = 0.0f;
+                } else {
+                    state.pendingSkipDir = dir;
+                    state.pendingSkipTimer = 0.0f;
+                }
+            }
+        }
+        state.prevSkipStickDir = dir;
+        return out;
+    }
+    state.prevSkipStickDir = 0;
+
+    // Secondary (Grip or cross-hand Trigger alone) + horizontal stick -> Instant Next / Previous video.
     if (out.anyStickActive && skipModifier && std::fabs(ax) >= std::fabs(ay)) {
         stopHorizontalHold();
         if (state.wasZooming) {

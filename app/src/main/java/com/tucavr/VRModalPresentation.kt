@@ -19,6 +19,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Apresentação dedicada para o 3º Quad 3D no OpenXR (painel modal frontal flutuante).
@@ -38,6 +40,8 @@ class VRModalPresentation(
     private var currentModalView: View? = null
     private var currentDebugStatsModal: DebugStatsModal? = null
     private var currentCompactStatsView: CompactDebugStatsView? = null
+    private var currentSpeedBadgeView: View? = null
+    private var speedBadgeHideJob: kotlinx.coroutines.Job? = null
     private var lastStatsWire: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,6 +102,9 @@ class VRModalPresentation(
      * Fecha o modal ativo e limpa a superfície.
      */
     fun dismissModal() {
+        speedBadgeHideJob?.cancel()
+        speedBadgeHideJob = null
+        currentSpeedBadgeView = null
         if (!hasActiveModal()) return
         if (::rootContainer.isInitialized) {
             rootContainer.removeAllViews()
@@ -107,6 +114,86 @@ class VRModalPresentation(
         currentDebugStatsModal = null
         currentCompactStatsView = null
         activity.nativeHideModalPanel()
+    }
+
+    /**
+     * Displays a brief floating speed badge (speed icon + e.g. "1.25x") over the video for 1.5s
+     * when playback speed changes via controller gesture or menu, then auto-hides.
+     */
+    fun showSpeedBadge(speed: Float) {
+        if (!::rootContainer.isInitialized) return
+        // Do not clobber an active interactive modal (like Delete Confirm or Debug Stats).
+        if (hasActiveModal() && currentModalView !== currentSpeedBadgeView) return
+
+        speedBadgeHideJob?.cancel()
+
+        val pill =
+            android.widget.LinearLayout(uiContext).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                val padH = com.tucavr.designsystem.VoidTheme.dpToPx(uiContext, 32f)
+                val padV = com.tucavr.designsystem.VoidTheme.dpToPx(uiContext, 18f)
+                setPadding(padH, padV, padH, padV)
+                background =
+                    android.graphics.drawable.GradientDrawable().apply {
+                        setColor(Color.argb(225, 22, 22, 24))
+                        cornerRadius = com.tucavr.designsystem.VoidTheme.dp(uiContext, 36f)
+                        setStroke(
+                            com.tucavr.designsystem.VoidTheme.dpToPx(uiContext, 2.5f),
+                            com.tucavr.designsystem.VoidTheme.colorAccent,
+                        )
+                    }
+                layoutParams =
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER,
+                    )
+            }
+
+        val icon =
+            android.widget.ImageView(uiContext).apply {
+                setImageResource(R.drawable.speed)
+                setColorFilter(com.tucavr.designsystem.VoidTheme.colorAccent)
+                val sz = com.tucavr.designsystem.VoidTheme.dpToPx(uiContext, 40f)
+                layoutParams =
+                    android.widget.LinearLayout.LayoutParams(sz, sz).apply {
+                        rightMargin = com.tucavr.designsystem.VoidTheme.dpToPx(uiContext, 16f)
+                    }
+            }
+        pill.addView(icon)
+
+        val formatted =
+            if (speed == speed.toInt().toFloat()) {
+                "${speed.toInt()}.0x"
+            } else {
+                "${speed}x"
+            }
+        val label =
+            android.widget.TextView(uiContext).apply {
+                text = formatted
+                typeface = com.tucavr.designsystem.VoidTheme.typefaceMono
+                textSize = 36f
+                setTextColor(Color.WHITE)
+            }
+        pill.addView(label)
+
+        val wrapper =
+            FrameLayout(uiContext).apply {
+                setBackgroundColor(Color.TRANSPARENT)
+                addView(pill)
+            }
+
+        currentSpeedBadgeView = wrapper
+        showModal(wrapper)
+
+        speedBadgeHideJob =
+            scope.launch {
+                delay(1500L)
+                if (currentModalView === wrapper) {
+                    dismissModal()
+                }
+            }
     }
 
     /**

@@ -984,6 +984,7 @@
     <string name="player_delete_failed">No se pudo eliminar: %1$s</string>
     <string name="player_delete_unsupported">La eliminación solo está disponible para USB, SMB y archivos locales</string>
     <string name="color_modal_title">Color e Imagen</string>
+    <string name="color_modal_original">Original</string>
     <string name="color_modal_reset">Restablecer</string>
     <string name="color_label_brightness">Brillo</string>
     <string name="color_label_contrast">Contraste</string>

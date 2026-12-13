@@ -993,6 +993,7 @@
     <string name="player_delete_failed">Could not delete file: %1$s</string>
     <string name="player_delete_unsupported">Delete is only supported for USB, SMB, and local files</string>
     <string name="color_modal_title">Color &amp; Picture</string>
+    <string name="color_modal_original">Original</string>
     <string name="color_modal_reset">Reset</string>
     <string name="color_label_brightness">Brightness</string>
     <string name="color_label_contrast">Contrast</string>

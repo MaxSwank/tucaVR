@@ -981,6 +981,7 @@
     <string name="player_delete_failed">Não foi possível excluir: %1$s</string>
     <string name="player_delete_unsupported">Exclusão disponível apenas para USB, SMB e arquivos locais</string>
     <string name="color_modal_title">Cor e Imagem</string>
+    <string name="color_modal_original">Original</string>
     <string name="color_modal_reset">Redefinir</string>
     <string name="color_label_brightness">Brilho</string>
     <string name="color_label_contrast">Contraste</string>
