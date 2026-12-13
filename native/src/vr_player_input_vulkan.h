@@ -127,7 +127,7 @@ inline void NotifySkipTrack(AppState& state, int delta) {
 
 // Timings de auto-hide/recenter — mesmos valores do caminho GLES
 // (vr_player_app.cpp: kUiAutoHideSeconds/kUiFadeDuration/kRecenterHoldSeconds).
-constexpr float kUiAutoHideSeconds = 8.0f;
+constexpr float kUiAutoHideSeconds = 6.5f;
 constexpr float kUiFadeDuration = 0.35f;
 constexpr float kRecenterHoldSeconds = 0.6f;
 
@@ -907,7 +907,7 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
 
     // Quando o controle for solto em repouso sobre uma superfície durante a reprodução,
     // o auto-hide dos controles e da UI acelera para 1.0s (somando ~1.35s total com o fade-out).
-    constexpr float kUiAutoHideStationarySeconds = 4.0f;
+    constexpr float kUiAutoHideStationarySeconds = 2.5f;
     float effectiveControlsTimeout =
         vrplayer::ControlsAutoHideTimeout(controlsActivity, kUiAutoHideSeconds, kUiAutoHideStationarySeconds);
     if (state.controlsIdleTime >= effectiveControlsTimeout) {

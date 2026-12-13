@@ -2157,9 +2157,12 @@ class VRActivity : NativeActivity() {
         val title = activeVideoProfileTitle.ifBlank { resolveSourceTitle(source) }
         val prevQueue = folderSkipActions.toList()
         val deletedIdx = folderSkipIndex
+        val hasPlaylist = playlistQueueManager.currentPlaylist != null
 
-        // Stop playback first so Windows SMB / USB stream releases the file handle cleanly.
+        // Stop playback first so Windows SMB / USB stream releases the file handle cleanly,
+        // while keeping the Home/Files panel hidden so the transition feels like a normal skip.
         nativeStopVideo()
+        requestUiPanelHidden()
 
         CoroutineScope(Dispatchers.IO).launch {
             kotlinx.coroutines.delay(150L)
@@ -2206,6 +2209,73 @@ class VRActivity : NativeActivity() {
                 runCatching { videoProfileStore.profileFileFor(profileKey).delete() }
             }
 
+            // If we didn't have a pre-populated folderSkipActions queue (e.g. opened from Continue Watching),
+            // discover the remaining videos in the same Local / SMB folder on IO thread so we seamlessly
+            // play the next video instead of dropping back to the Files screen.
+            var fallbackActions: List<() -> Unit>? = null
+            if (result.isSuccess && !hasPlaylist && !(prevQueue.size > 1 && deletedIdx in prevQueue.indices)) {
+                when (source) {
+                    is PlaybackSource.LocalFile -> {
+                        val siblings =
+                            File(source.path)
+                                .parentFile
+                                ?.listFiles()
+                                ?.filter {
+                                    !it.isDirectory &&
+                                        it.absolutePath != source.path &&
+                                        com.tucavr.filebrowser.mediaTypeForExtension(it.extension) ==
+                                        com.tucavr.filebrowser.MediaType.VIDEO
+                                }
+                                ?.sortedBy { it.name.lowercase() }
+                                .orEmpty()
+                        if (siblings.isNotEmpty()) {
+                            fallbackActions = siblings.map { f -> { playFile(f.absolutePath, f.length(), null) } }
+                        }
+                    }
+                    is PlaybackSource.Smb -> {
+                        val normalizedPath = source.path.trimStart('/')
+                        val parentDir = normalizedPath.substringBeforeLast('/', "")
+                        val server = source.server
+                        val raw =
+                            runCatching {
+                                nativeSmbListDirectory(
+                                    server.host,
+                                    server.port,
+                                    server.username,
+                                    server.password,
+                                    server.domain,
+                                    server.share,
+                                    parentDir,
+                                )
+                            }.getOrNull()
+                        if (raw != null && !raw.startsWith("ERROR:")) {
+                            val videos =
+                                raw
+                                    .split("\n")
+                                    .filter { it.isNotBlank() }
+                                    .mapNotNull { line ->
+                                        val parts = line.split("\t")
+                                        val name = parts.getOrNull(0) ?: return@mapNotNull null
+                                        if (parts.getOrNull(1) == "1") return@mapNotNull null
+                                        val ext = name.substringAfterLast('.', "")
+                                        if (com.tucavr.filebrowser.mediaTypeForExtension(ext) != com.tucavr.filebrowser.MediaType.VIDEO) {
+                                            return@mapNotNull null
+                                        }
+                                        val childPath = if (parentDir.isEmpty()) name else "$parentDir/$name"
+                                        if (childPath.trimStart('/') == normalizedPath) return@mapNotNull null
+                                        val size = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+                                        childPath to size
+                                    }
+                                    .sortedBy { it.first.lowercase() }
+                            if (videos.isNotEmpty()) {
+                                fallbackActions = videos.map { (vPath, vSize) -> { playSmb(server, vPath, vSize, null) } }
+                            }
+                        }
+                    }
+                    else -> {}
+                }
+            }
+
             withContext(Dispatchers.Main) {
                 if (result.isSuccess) {
                     Toast.makeText(
@@ -2213,20 +2283,38 @@ class VRActivity : NativeActivity() {
                         localizedContext().getString(R.string.player_delete_success, title),
                         Toast.LENGTH_SHORT,
                     ).show()
-                    // Remove the deleted item from the folder skip queue and advance to the next video
-                    if (prevQueue.size > 1 && deletedIdx in prevQueue.indices) {
-                        val updatedQueue = prevQueue.filterIndexed { index, _ -> index != deletedIdx }
-                        val nextIdx =
-                            if (isRandomSkipEnabled) {
-                                randomSkipDeck.reset(updatedQueue.size, -1)
-                                randomSkipDeck.nextIndex(-1, updatedQueue.size)
-                            } else {
-                                deletedIdx.coerceAtMost(updatedQueue.lastIndex)
-                            }
-                        setFolderSkipQueue(updatedQueue, nextIdx)
-                        updatedQueue[nextIdx].invoke()
-                    } else {
-                        stopPlayback()
+                    requestUiPanelHidden()
+                    when {
+                        hasPlaylist -> {
+                            playlistQueueManager.playNext()
+                        }
+                        prevQueue.size > 1 && deletedIdx in prevQueue.indices -> {
+                            val updatedQueue = prevQueue.filterIndexed { index, _ -> index != deletedIdx }
+                            val nextIdx =
+                                if (isRandomSkipEnabled) {
+                                    randomSkipDeck.reset(updatedQueue.size, -1)
+                                    randomSkipDeck.nextIndex(-1, updatedQueue.size)
+                                } else {
+                                    deletedIdx.coerceAtMost(updatedQueue.lastIndex)
+                                }
+                            setFolderSkipQueue(updatedQueue, nextIdx)
+                            updatedQueue[nextIdx].invoke()
+                        }
+                        !fallbackActions.isNullOrEmpty() -> {
+                            val queue = fallbackActions!!
+                            val nextIdx =
+                                if (isRandomSkipEnabled) {
+                                    randomSkipDeck.reset(queue.size, -1)
+                                    randomSkipDeck.nextIndex(-1, queue.size)
+                                } else {
+                                    0
+                                }
+                            setFolderSkipQueue(queue, nextIdx)
+                            queue[nextIdx].invoke()
+                        }
+                        else -> {
+                            stopPlayback()
+                        }
                     }
                 } else {
                     val reason = result.exceptionOrNull()?.message ?: "Unknown error"
