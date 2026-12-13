@@ -1493,6 +1493,47 @@ pub extern "C" fn smb_list_directory(
     }
 }
 
+/// Permanently deletes a file on an SMB2/3 share. Returns `"OK"` on success or
+/// `"ERROR:<CODE>:<message>"` on failure. Caller must free with `free_rust_string`.
+#[no_mangle]
+pub extern "C" fn smb_delete_file(
+    host: *const std::os::raw::c_char,
+    port: i32,
+    username: *const std::os::raw::c_char,
+    password: *const std::os::raw::c_char,
+    domain: *const std::os::raw::c_char,
+    share: *const std::os::raw::c_char,
+    path: *const std::os::raw::c_char,
+) -> *mut std::os::raw::c_char {
+    let target = unsafe {
+        let host = match cstr_to_string(host) {
+            Some(s) => s,
+            None => return error_to_c_char("invalid host"),
+        };
+        let share = match cstr_to_string(share) {
+            Some(s) => s,
+            None => return error_to_c_char("invalid share"),
+        };
+        let username = cstr_to_string(username).unwrap_or_default();
+        let password = cstr_to_string(password).unwrap_or_default();
+        let domain = cstr_to_string(domain).unwrap_or_default();
+        protocols::smb::SmbTarget {
+            host,
+            port: port.clamp(1, u16::MAX as i32) as u16,
+            share,
+            path: String::new(),
+            username,
+            password,
+            domain,
+        }
+    };
+    let path = unsafe { cstr_to_string(path).unwrap_or_default() };
+    match protocols::smb::delete_file(&target, &path) {
+        Ok(()) => string_to_c_char("OK".to_string()),
+        Err(e) => error_to_c_char(e),
+    }
+}
+
 // A JNI scan cannot see its coroutine being cancelled; Kotlin forwards the cancellation through
 // `cancel_folder_scan` with the token it passed to the scan.
 static FOLDER_SCAN_CANCELS: std::sync::LazyLock<media_logic::cancel_registry::CancelRegistry> =

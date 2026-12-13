@@ -82,6 +82,7 @@ class VRControlsPresentation(
     private lateinit var btnAudio: VoidIconButton
     private lateinit var btnSpeed: TextView
     private lateinit var btnVolume: VoidIconButton
+    private lateinit var btnDelete: VoidIconButton
     private lateinit var btnDebugStats: VoidIconButton
     private lateinit var btnPrevious: VoidIconButton
     private lateinit var btnNext: VoidIconButton
@@ -186,6 +187,7 @@ class VRControlsPresentation(
                 ControlsMenuType.SPEED -> createSpeedModal()
                 ControlsMenuType.VOLUME -> createVolumeModal()
                 ControlsMenuType.PLAYLIST -> createPlaylistModal()
+                ControlsMenuType.DELETE_CONFIRM -> createDeleteConfirmModal()
             }
         currentPopupView = view
         highlightActiveButton(type)
@@ -237,6 +239,9 @@ class VRControlsPresentation(
         if (::btnVolume.isInitialized) {
             btnVolume.style = if (activeType == ControlsMenuType.VOLUME) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY
         }
+        if (::btnDelete.isInitialized) {
+            btnDelete.style = if (activeType == ControlsMenuType.DELETE_CONFIRM) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY
+        }
     }
 
     fun syncRandomSkipState(enabled: Boolean) {
@@ -265,6 +270,153 @@ class VRControlsPresentation(
                 newTintStrength = tintStrength,
             )
         }
+    }
+
+    private fun createDeleteConfirmModal(): View {
+        val root =
+            FrameLayout(uiContext).apply {
+                layoutParams =
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                    )
+                setBackgroundColor(Color.TRANSPARENT)
+                isClickable = true
+                setOnClickListener { dismissOpenPopup() }
+            }
+
+        val card =
+            LinearLayout(uiContext).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams =
+                    FrameLayout.LayoutParams(
+                        VoidTheme.dpToPx(uiContext, 680f),
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER,
+                    )
+                background =
+                    GradientDrawable().apply {
+                        setColor(VoidTheme.colorSurface)
+                        cornerRadius = VoidTheme.dp(uiContext, 16f)
+                        setStroke(VoidTheme.dpToPx(uiContext, VoidTheme.borderWidthDp), Color.parseColor("#B71C1C"))
+                    }
+                val pad = VoidTheme.dpToPx(uiContext, 28f)
+                setPadding(pad, pad, pad, pad)
+                isClickable = true
+                setOnClickListener { /* Consume click inside card */ }
+            }
+
+        val header =
+            LinearLayout(uiContext).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        bottomMargin = VoidTheme.dpToPx(uiContext, 12f)
+                    }
+            }
+
+        val icon =
+            ImageView(uiContext).apply {
+                setImageResource(R.drawable.ic_delete)
+                setColorFilter(Color.parseColor("#EF5350"))
+                val sz = VoidTheme.dpToPx(uiContext, 30f)
+                layoutParams =
+                    LinearLayout.LayoutParams(sz, sz).apply {
+                        rightMargin = VoidTheme.dpToPx(uiContext, 12f)
+                    }
+            }
+        header.addView(icon)
+
+        val titleView =
+            TextView(uiContext).apply {
+                text = uiContext.getString(R.string.player_delete_confirm_title)
+                typeface = VoidTheme.typefaceTitle
+                textSize = 24f
+                setTextColor(VoidTheme.colorText)
+            }
+        header.addView(titleView)
+        card.addView(header)
+
+        val fileName = lastKnownTitle.ifBlank { activity.currentPlaybackSource?.let { activity.resolveSourceTitle(it) }.orEmpty() }
+        val messageView =
+            TextView(uiContext).apply {
+                text = uiContext.getString(R.string.player_delete_confirm_message, fileName)
+                typeface = VoidTheme.typefaceBody
+                textSize = 18f
+                setTextColor(VoidTheme.colorTextSecondary)
+                maxLines = 3
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        bottomMargin = VoidTheme.dpToPx(uiContext, 24f)
+                    }
+            }
+        card.addView(messageView)
+
+        val btnRow =
+            LinearLayout(uiContext).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    )
+            }
+
+        val cancelBtn =
+            com.tucavr.designsystem.VoidButton(
+                uiContext,
+                VoidButtonStyle.SECONDARY,
+            ).apply {
+                text = uiContext.getString(R.string.player_delete_cancel)
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        VoidTheme.dpToPx(uiContext, 56f),
+                    ).apply {
+                        rightMargin = VoidTheme.dpToPx(uiContext, 16f)
+                    }
+                setOnClickListener { dismissOpenPopup() }
+            }
+        btnRow.addView(cancelBtn)
+
+        val confirmBtn =
+            TextView(uiContext).apply {
+                text = uiContext.getString(R.string.player_delete_confirm_action)
+                typeface = VoidTheme.typefaceBody
+                textSize = 18f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                val hPad = VoidTheme.dpToPx(uiContext, 28f)
+                setPadding(hPad, 0, hPad, 0)
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        VoidTheme.dpToPx(uiContext, 56f),
+                    )
+                background =
+                    GradientDrawable().apply {
+                        setColor(Color.parseColor("#C62828"))
+                        cornerRadius = VoidTheme.dp(uiContext, 10f)
+                    }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    dismissOpenPopup()
+                    activity.deleteCurrentVideo()
+                }
+            }
+        btnRow.addView(confirmBtn)
+        card.addView(btnRow)
+        root.addView(card)
+        return root
     }
 
     private fun createColorModal(): View =
@@ -1553,6 +1705,25 @@ class VRControlsPresentation(
                 setOnClickListener { toggleMenu(ControlsMenuType.VOLUME) }
             }
         rightGroup.addView(btnVolume)
+
+        btnDelete =
+            VoidIconButton(
+                uiContext,
+                R.drawable.ic_delete,
+                VoidButtonStyle.SECONDARY,
+                isCircular = true,
+                isTransparent = true,
+            ).apply {
+                minimumWidth = secondaryIconPx
+                minimumHeight = secondaryIconPx
+                layoutParams =
+                    LinearLayout.LayoutParams(secondaryIconPx, secondaryIconPx).apply {
+                        leftMargin = VoidTheme.dpToPx(uiContext, 10f)
+                    }
+                contentDescription = uiContext.getString(R.string.player_btn_delete)
+                setOnClickListener { toggleMenu(ControlsMenuType.DELETE_CONFIRM) }
+            }
+        rightGroup.addView(btnDelete)
 
         btnDebugStats =
             VoidIconButton(

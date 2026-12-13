@@ -2127,6 +2127,97 @@ class VRActivity : NativeActivity() {
         }
     }
 
+    fun deleteCurrentVideo() {
+        val source = currentPlaybackSource ?: return
+        val profileKey = activeVideoProfileKey
+        val title = activeVideoProfileTitle.ifBlank { resolveSourceTitle(source) }
+        val prevQueue = folderSkipActions.toList()
+        val deletedIdx = folderSkipIndex
+
+        // Stop playback first so Windows SMB / USB stream releases the file handle cleanly.
+        nativeStopVideo()
+
+        CoroutineScope(Dispatchers.IO).launch {
+            kotlinx.coroutines.delay(150L)
+            val result: Result<Unit> =
+                when {
+                    profileKey?.startsWith("usb://") == true -> {
+                        com.tucavr.filebrowser.UsbOtgManager.deleteUsbFile(this@VRActivity, profileKey)
+                    }
+                    source is PlaybackSource.Smb -> {
+                        runCatching {
+                            val res =
+                                nativeSmbDeleteFile(
+                                    source.server.host,
+                                    source.server.port,
+                                    source.server.username,
+                                    source.server.password,
+                                    source.server.domain,
+                                    source.server.share,
+                                    source.path,
+                                )
+                            if (res != "OK") {
+                                throw IOException(res)
+                            }
+                        }
+                    }
+                    source is PlaybackSource.LocalFile -> {
+                        runCatching {
+                            val file = File(source.path)
+                            if (!file.exists() || !file.delete()) {
+                                throw IOException("Could not delete local file")
+                            }
+                        }
+                    }
+                    else -> {
+                        Result.failure(
+                            UnsupportedOperationException(
+                                localizedContext().getString(R.string.player_delete_unsupported),
+                            ),
+                        )
+                    }
+                }
+
+            if (result.isSuccess && !profileKey.isNullOrBlank()) {
+                runCatching { videoProfileStore.profileFileFor(profileKey).delete() }
+            }
+
+            withContext(Dispatchers.Main) {
+                if (result.isSuccess) {
+                    Toast.makeText(
+                        this@VRActivity,
+                        localizedContext().getString(R.string.player_delete_success, title),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    // Remove the deleted item from the folder skip queue and advance to the next video
+                    if (prevQueue.size > 1 && deletedIdx in prevQueue.indices) {
+                        val updatedQueue = prevQueue.filterIndexed { index, _ -> index != deletedIdx }
+                        val nextIdx =
+                            if (isRandomSkipEnabled) {
+                                randomSkipDeck.reset(updatedQueue.size, -1)
+                                randomSkipDeck.nextIndex(-1, updatedQueue.size)
+                            } else {
+                                deletedIdx.coerceAtMost(updatedQueue.lastIndex)
+                            }
+                        setFolderSkipQueue(updatedQueue, nextIdx)
+                        updatedQueue[nextIdx].invoke()
+                    } else {
+                        stopPlayback()
+                    }
+                } else {
+                    val reason = result.exceptionOrNull()?.message ?: "Unknown error"
+                    android.util.Log.e("VRActivity", "Failed to delete '$title': $reason", result.exceptionOrNull())
+                    Toast.makeText(
+                        this@VRActivity,
+                        localizedContext().getString(R.string.player_delete_failed, reason),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    stopPlayback()
+                }
+            }
+        }
+    }
+
     fun playFile(
         filePath: String,
         sizeBytes: Long = 0L,
@@ -2999,6 +3090,16 @@ class VRActivity : NativeActivity() {
     ): String
 
     external fun nativeSmbListDirectory(
+        host: String,
+        port: Int,
+        username: String,
+        password: String,
+        domain: String,
+        share: String,
+        path: String,
+    ): String
+
+    external fun nativeSmbDeleteFile(
         host: String,
         port: Int,
         username: String,

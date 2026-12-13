@@ -975,6 +975,14 @@
     <!-- Modal de Ajuste de Color e Imagen (estilo 4XVR) -->
     <string name="player_btn_color">Color e Imagen</string>
     <string name="player_btn_random">Aleatorio</string>
+    <string name="player_btn_delete">Eliminar Archivo</string>
+    <string name="player_delete_confirm_title">¿Eliminar Video?</string>
+    <string name="player_delete_confirm_message">¿Eliminar permanentemente "%1$s" del almacenamiento?</string>
+    <string name="player_delete_cancel">Cancelar</string>
+    <string name="player_delete_confirm_action">Eliminar</string>
+    <string name="player_delete_success">Eliminado: %1$s</string>
+    <string name="player_delete_failed">No se pudo eliminar: %1$s</string>
+    <string name="player_delete_unsupported">La eliminación solo está disponible para USB, SMB y archivos locales</string>
     <string name="color_modal_title">Color e Imagen</string>
     <string name="color_modal_reset">Restablecer</string>
     <string name="color_label_brightness">Brillo</string>

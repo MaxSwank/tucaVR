@@ -144,6 +144,9 @@ extern "C" {
     extern char* smb_list_directory(const char* host, int32_t port, const char* username,
                                      const char* password, const char* domain,
                                      const char* share, const char* path);
+    extern char* smb_delete_file(const char* host, int32_t port, const char* username,
+                                 const char* password, const char* domain,
+                                 const char* share, const char* path);
     // Poda de pastas vazias (rede) — ver comentario em
     // rust/bridge/src/lib.rs::smb_scan_folder_has_media.
     extern char* smb_scan_folder_has_media(const char* host, int32_t port, const char* username,
@@ -1171,6 +1174,33 @@ Java_com_tucavr_VRActivity_nativeSmbListDirectory(JNIEnv* env, jobject,
     const char* sh = env->GetStringUTFChars(share, nullptr);
     const char* p = env->GetStringUTFChars(path, nullptr);
     char* result = smb_list_directory(h, (int32_t)port, u, pw, d, sh, p);
+    env->ReleaseStringUTFChars(host, h);
+    env->ReleaseStringUTFChars(username, u);
+    env->ReleaseStringUTFChars(password, pw);
+    env->ReleaseStringUTFChars(domain, d);
+    env->ReleaseStringUTFChars(share, sh);
+    env->ReleaseStringUTFChars(path, p);
+    return RustStringToJStringAndFree(env, result);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_tucavr_VRActivity_nativeSmbDeleteFile(
+    JNIEnv* env,
+    jobject,
+    jstring host,
+    jint port,
+    jstring username,
+    jstring password,
+    jstring domain,
+    jstring share,
+    jstring path) {
+    const char* h = env->GetStringUTFChars(host, nullptr);
+    const char* u = env->GetStringUTFChars(username, nullptr);
+    const char* pw = env->GetStringUTFChars(password, nullptr);
+    const char* d = env->GetStringUTFChars(domain, nullptr);
+    const char* sh = env->GetStringUTFChars(share, nullptr);
+    const char* p = env->GetStringUTFChars(path, nullptr);
+    char* result = smb_delete_file(h, (int32_t)port, u, pw, d, sh, p);
     env->ReleaseStringUTFChars(host, h);
     env->ReleaseStringUTFChars(username, u);
     env->ReleaseStringUTFChars(password, pw);

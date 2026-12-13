@@ -984,6 +984,14 @@
     <!-- Color & Picture Adjustments Modal (4XVR-style) -->
     <string name="player_btn_color">Color &amp; Picture</string>
     <string name="player_btn_random">Random</string>
+    <string name="player_btn_delete">Delete File</string>
+    <string name="player_delete_confirm_title">Delete Video?</string>
+    <string name="player_delete_confirm_message">Permanently delete "%1$s" from storage?</string>
+    <string name="player_delete_cancel">Cancel</string>
+    <string name="player_delete_confirm_action">Delete</string>
+    <string name="player_delete_success">Deleted %1$s</string>
+    <string name="player_delete_failed">Could not delete file: %1$s</string>
+    <string name="player_delete_unsupported">Delete is only supported for USB, SMB, and local files</string>
     <string name="color_modal_title">Color &amp; Picture</string>
     <string name="color_modal_reset">Reset</string>
     <string name="color_label_brightness">Brightness</string>

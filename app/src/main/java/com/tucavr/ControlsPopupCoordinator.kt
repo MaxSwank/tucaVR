@@ -13,6 +13,7 @@ enum class ControlsMenuType {
     SPEED,
     VOLUME,
     PLAYLIST,
+    DELETE_CONFIRM,
 }
 
 /**

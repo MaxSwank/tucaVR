@@ -972,6 +972,14 @@
     <!-- Modal de Ajuste de Cor e Imagem (estilo 4XVR) -->
     <string name="player_btn_color">Cor e Imagem</string>
     <string name="player_btn_random">Aleatório</string>
+    <string name="player_btn_delete">Excluir Arquivo</string>
+    <string name="player_delete_confirm_title">Excluir Vídeo?</string>
+    <string name="player_delete_confirm_message">Excluir permanentemente "%1$s" do armazenamento?</string>
+    <string name="player_delete_cancel">Cancelar</string>
+    <string name="player_delete_confirm_action">Excluir</string>
+    <string name="player_delete_success">Excluído: %1$s</string>
+    <string name="player_delete_failed">Não foi possível excluir: %1$s</string>
+    <string name="player_delete_unsupported">Exclusão disponível apenas para USB, SMB e arquivos locais</string>
     <string name="color_modal_title">Cor e Imagem</string>
     <string name="color_modal_reset">Redefinir</string>
     <string name="color_label_brightness">Brilho</string>

@@ -198,6 +198,30 @@ pub fn close_pooled_sessions(host: &str, port: u16) {
     dispose(SMB_POOL.drain_server(host, port));
 }
 
+/// Permanently deletes a file at `path` inside the share `t.share`.
+pub fn delete_file(t: &SmbTarget, path: &str) -> Result<(), String> {
+    let normalized = path.trim_start_matches(['/', '\\']).replace('/', "\\");
+    if normalized.is_empty() {
+        return Err("Invalid empty SMB file path".to_string());
+    }
+    let rt = new_runtime().map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let mut client = SmbClient::connect(client_config(t, false))
+            .await
+            .map_err(|e| e.to_string())?;
+        let tree = client
+            .connect_share(&t.share)
+            .await
+            .map_err(|e| e.to_string())?;
+        let res = client
+            .delete_file(&tree, &normalized)
+            .await
+            .map_err(|e| e.to_string());
+        let _ = client.disconnect_share(&tree).await;
+        res
+    })
+}
+
 /// Lists `path` on a pooled session; a pooled session may be dead (server
 /// restart, Wi-Fi blip), so a failure on it is retried once on a fresh one.
 /// On success the session is returned still checked out.

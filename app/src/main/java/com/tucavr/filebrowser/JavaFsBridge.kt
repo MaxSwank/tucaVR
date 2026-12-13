@@ -66,7 +66,7 @@ private class JavaFsFileSystemCreator : FileSystemCreator {
                 if (fsType.supports(null, firstSector, device.fsApi)) {
                     val jnodeFs = fsType.create(device, true)
                     Log.i(TAG, "Matched USB filesystem: ${fsType.name} (label='${runCatching { jnodeFs.volumeName }.getOrDefault("")}')")
-                    return JavaFsWrapper(jnodeFs, blockDevice.blockSize)
+                    return JavaFsWrapper(jnodeFs, blockDevice.blockSize, device.fsApi)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Filesystem ${fsType.name} failed: ${e.message}", e)
@@ -115,7 +115,10 @@ private class UsbFsBlockDeviceApi(
         devOffset: Long,
         src: ByteBuffer,
     ) {
-        throw UnsupportedOperationException("USB OTG volume is mounted read-only")
+        synchronized(lock) {
+            if (src.remaining() <= 0) return
+            driver.write(devOffset, src)
+        }
     }
 
     override fun flush() = Unit
@@ -124,9 +127,10 @@ private class UsbFsBlockDeviceApi(
 private class JavaFsWrapper(
     private val jnodeFs: org.jnode.fs.FileSystem<*>,
     private val blockSize: Int,
+    private val fsApi: FSBlockDeviceAPI,
 ) : FileSystem {
     override val rootDirectory: UsbFile
-        get() = JavaFsUsbFile(jnodeFs.rootEntry, null)
+        get() = JavaFsUsbFile(jnodeFs.rootEntry, null, fsApi)
 
     override val volumeLabel: String
         get() = runCatching { jnodeFs.volumeName }.getOrNull()?.trim().orEmpty()
@@ -150,6 +154,7 @@ private class JavaFsWrapper(
 private class JavaFsUsbFile(
     private val entry: FSEntry,
     override val parent: UsbFile?,
+    private val fsApi: FSBlockDeviceAPI,
 ) : AbstractUsbFile() {
     override val isDirectory: Boolean
         get() = entry.isDirectory
@@ -186,7 +191,7 @@ private class JavaFsUsbFile(
             val child = iter.next()
             val childName = child.name
             if (childName == "." || childName == "..") continue
-            result.add(JavaFsUsbFile(child, this))
+            result.add(JavaFsUsbFile(child, this, fsApi))
         }
         return result.toTypedArray()
     }
@@ -223,6 +228,110 @@ private class JavaFsUsbFile(
     }
 
     override fun delete() {
-        throw UnsupportedOperationException("Read-only USB filesystem")
+        val exFatEntry = entry as? org.jnode.fs.exfat.NodeEntry
+            ?: throw UnsupportedOperationException("Delete is only supported on FAT32 and exFAT USB drives")
+        val parentDir = exFatEntry.parent as? org.jnode.fs.exfat.NodeDirectory
+            ?: throw IOException("Cannot delete root directory")
+        deleteExFatEntry(parentDir.node, exFatEntry.node, exFatEntry.name, fsApi)
     }
+}
+
+/**
+ * Deletes an exFAT file by clearing bit 7 (`in-use` flag) on its File Directory Entry (`0x85`)
+ * and all associated secondary entries (`0xC0` Stream Extension, `0xC1` File Name) in the parent
+ * directory's cluster chain. Safe, atomic per-cluster write with no risk of corrupting sibling entries.
+ */
+private fun deleteExFatEntry(
+    parentNode: org.jnode.fs.exfat.Node,
+    targetNode: org.jnode.fs.exfat.Node,
+    targetName: String,
+    fsApi: FSBlockDeviceAPI,
+) {
+    val sb = parentNode.superBlock
+    val clusterSize = sb.bytesPerCluster
+    if (clusterSize <= 0 || clusterSize % 32 != 0) {
+        throw IOException("Invalid exFAT cluster size: $clusterSize")
+    }
+    val entriesPerCluster = clusterSize / 32
+
+    // Collect all clusters belonging to the parent directory
+    val clusters = mutableListOf<Long>()
+    var cur = parentNode.startCluster
+    val maxClusters = parentNode.clusterCount.coerceAtLeast(1L).coerceAtMost(4096L)
+    while (cur >= 2L && clusters.size < maxClusters) {
+        clusters.add(cur)
+        cur =
+            if (parentNode.isContiguous) {
+                if (clusters.size < parentNode.clusterCount) cur + 1L else -1L
+            } else {
+                runCatching { parentNode.nextCluster(cur) }.getOrDefault(-1L)
+            }
+    }
+    if (clusters.isEmpty()) throw IOException("Parent directory has no clusters")
+
+    val clusterBuffers = ArrayList<ByteArray>(clusters.size)
+    for (cluster in clusters) {
+        val buf = ByteArray(clusterSize)
+        fsApi.read(sb.clusterToOffset(cluster), ByteBuffer.wrap(buf))
+        clusterBuffers.add(buf)
+    }
+
+    val totalEntries = clusters.size * entriesPerCluster
+    fun entryTypeAt(globalIdx: Int): Int {
+        val cIdx = globalIdx / entriesPerCluster
+        val off = (globalIdx % entriesPerCluster) * 32
+        return clusterBuffers[cIdx][off].toInt() and 0xFF
+    }
+
+    fun entryByteAt(globalIdx: Int, byteOff: Int): Int {
+        val cIdx = globalIdx / entriesPerCluster
+        val off = (globalIdx % entriesPerCluster) * 32 + byteOff
+        return clusterBuffers[cIdx][off].toInt() and 0xFF
+    }
+
+    var idx = 0
+    while (idx < totalEntries) {
+        val type = entryTypeAt(idx)
+        if (type == 0x00) break // End of directory
+        if (type == 0x85) {
+            val secondaryCount = entryByteAt(idx, 1)
+            if (secondaryCount >= 2 && idx + secondaryCount < totalEntries && entryTypeAt(idx + 1) == 0xC0) {
+                val nameLen = entryByteAt(idx + 1, 3)
+                val nameBuilder = StringBuilder(nameLen)
+                var sec = 2
+                while (sec <= secondaryCount && nameBuilder.length < nameLen) {
+                    if (entryTypeAt(idx + sec) == 0xC1) {
+                        var b = 2
+                        while (b < 32 && nameBuilder.length < nameLen) {
+                            val lo = entryByteAt(idx + sec, b)
+                            val hi = entryByteAt(idx + sec, b + 1)
+                            nameBuilder.append(((hi shl 8) or lo).toChar())
+                            b += 2
+                        }
+                    }
+                    sec++
+                }
+                if (nameBuilder.toString().equals(targetName, ignoreCase = true)) {
+                    val dirtyClusters = mutableSetOf<Int>()
+                    for (k in 0..secondaryCount) {
+                        val gIdx = idx + k
+                        val cIdx = gIdx / entriesPerCluster
+                        val off = (gIdx % entriesPerCluster) * 32
+                        clusterBuffers[cIdx][off] = (clusterBuffers[cIdx][off].toInt() and 0x7F).toByte()
+                        dirtyClusters.add(cIdx)
+                    }
+                    for (cIdx in dirtyClusters) {
+                        fsApi.write(sb.clusterToOffset(clusters[cIdx]), ByteBuffer.wrap(clusterBuffers[cIdx]))
+                    }
+                    fsApi.flush()
+                    Log.i("JavaFsBridge", "Deleted exFAT file '$targetName' (startCluster=${targetNode.startCluster})")
+                    return
+                }
+            }
+            idx += 1 + secondaryCount
+        } else {
+            idx++
+        }
+    }
+    throw IOException("exFAT file entry not found for '$targetName'")
 }

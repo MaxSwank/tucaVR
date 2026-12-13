@@ -531,6 +531,32 @@ object UsbOtgManager {
             UsbHttpStreamer.registerAndGetUrl(file, volume.readLock)
         }
 
+    suspend fun deleteUsbFile(
+        context: Context,
+        usbPath: String,
+    ): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val (driveId, relPath) = parseUsbPath(usbPath)
+                    ?: throw IllegalArgumentException("Invalid USB path: $usbPath")
+                if (!ensureMounted(context, driveId)) {
+                    throw IllegalStateException("USB drive is not mounted")
+                }
+                val volume = mountedOtg[driveId]
+                    ?: throw IllegalStateException("USB volume not available")
+                val file = resolveUsbFile(volume, relPath)
+                    ?: throw IllegalStateException("File not found on USB drive")
+                if (file.isDirectory) {
+                    throw IllegalArgumentException("Cannot delete a directory")
+                }
+                synchronized(volume.readLock) {
+                    file.delete()
+                }
+                Log.i(TAG, "Deleted USB file: $usbPath")
+                Unit
+            }
+        }
+
     private fun resolveUsbFile(
         volume: MountedOtgVolume,
         relativePath: String,
