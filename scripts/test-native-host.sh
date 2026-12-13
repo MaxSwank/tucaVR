@@ -43,6 +43,7 @@ TESTS=(
     "test_video_sampling"
     "test_layer_settings"
     "test_video_crop"
+    "test_skybox_gestures"
 )
 
 EXTRA_FLAGS=()

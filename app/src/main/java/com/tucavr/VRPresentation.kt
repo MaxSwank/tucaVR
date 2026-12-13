@@ -21,11 +21,16 @@ import com.airbnb.lottie.LottieAnimationView
 import com.airbnb.lottie.LottieCompositionFactory
 import com.tucavr.designsystem.FullDebugStatsView
 import com.tucavr.designsystem.KeyboardBinding
+import com.tucavr.designsystem.VoidButton
+import com.tucavr.designsystem.VoidButtonStyle
+import com.tucavr.designsystem.VoidText
 import com.tucavr.designsystem.VoidTheme
 import com.tucavr.download.DownloadRepository
+import com.tucavr.filebrowser.DetectedUsbDrive
 import com.tucavr.filebrowser.DirectoryNavigator
 import com.tucavr.filebrowser.MediaEntry
 import com.tucavr.filebrowser.MediaType
+import com.tucavr.filebrowser.UsbOtgManager
 import com.tucavr.filebrowser.mediaTypeForExtension
 import com.tucavr.navigation.AppNavigator
 import com.tucavr.navigation.Destination
@@ -589,6 +594,17 @@ class VRPresentation(
             .start()
     }
 
+    private val promptedUsbDriveIds = mutableSetOf<String>()
+    private var activeUsbPopupOverlay: android.view.View? = null
+    private val usbStateListener: () -> Unit = {
+        activity.runOnUiThread {
+            checkAndPromptForUsbDrives()
+            if (::localFilesScreen.isInitialized && appNav.current is Destination.LocalFiles) {
+                localFilesScreen.onUsbStateChanged()
+            }
+        }
+    }
+
     private fun disposeIntro() {
         activity.nativeSetIntroActive(false)
         introHandler.removeCallbacksAndMessages(null)
@@ -605,6 +621,120 @@ class VRPresentation(
         }
         introView = null
         introOverlay = null
+        checkAndPromptForUsbDrives()
+    }
+
+    private fun checkAndPromptForUsbDrives() {
+        if (!::localFilesScreen.isInitialized) return
+        if (introController?.isIntroActive == true) return
+        val drives = UsbOtgManager.scanDrives(uiContext, uiContext.getString(R.string.browser_storage_usb_default))
+        val activeIds = drives.map { it.id }.toSet()
+        promptedUsbDriveIds.retainAll(activeIds)
+        val unprompted = drives.firstOrNull { it.id !in promptedUsbDriveIds } ?: return
+        promptedUsbDriveIds.add(unprompted.id)
+        showUsbDetectedPopup(unprompted)
+    }
+
+    private fun showUsbDetectedPopup(drive: DetectedUsbDrive) {
+        activeUsbPopupOverlay?.let { host.hideOverlay(it) }
+        val overlay =
+            FrameLayout(uiContext).apply {
+                setBackgroundColor(0xB8000000.toInt())
+                isClickable = true
+                isFocusable = true
+            }
+        val pad = VoidTheme.dpToPx(uiContext, 24f)
+        val card =
+            LinearLayout(uiContext).apply {
+                orientation = LinearLayout.VERTICAL
+                background =
+                    android.graphics.drawable.GradientDrawable().apply {
+                        setColor(VoidTheme.colorSurface)
+                        cornerRadius = VoidTheme.dp(uiContext, 16f)
+                        setStroke(VoidTheme.dpToPx(uiContext, VoidTheme.borderWidthDp), VoidTheme.colorBorder)
+                    }
+                setPadding(pad, pad, pad, pad)
+                layoutParams =
+                    FrameLayout.LayoutParams(
+                        VoidTheme.dpToPx(uiContext, 480f),
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        android.view.Gravity.CENTER,
+                    )
+            }
+
+        card.addView(
+            VoidText.title(uiContext, uiContext.getString(R.string.usb_detected_title), sizeSp = 22f).apply {
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).also { it.bottomMargin = VoidTheme.dpToPx(uiContext, 10f) }
+            },
+        )
+
+        val messageRes =
+            if (drive.isOtgDirect && !drive.hasPermission) {
+                R.string.usb_detected_message
+            } else {
+                R.string.usb_detected_ready_message
+            }
+        card.addView(
+            VoidText.body(uiContext, uiContext.getString(messageRes, drive.label), sizeSp = 15f, secondary = true).apply {
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).also { it.bottomMargin = VoidTheme.dpToPx(uiContext, 20f) }
+            },
+        )
+
+        val buttonsRow =
+            LinearLayout(uiContext).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.END
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    )
+            }
+
+        val btnCancel =
+            VoidButton(uiContext, VoidButtonStyle.SECONDARY).apply {
+                text = uiContext.getString(R.string.usb_detected_cancel)
+                setOnClickListener {
+                    host.hideOverlay(overlay)
+                    activeUsbPopupOverlay = null
+                }
+            }
+
+        val btnOk =
+            VoidButton(uiContext, VoidButtonStyle.PRIMARY).apply {
+                text = uiContext.getString(R.string.usb_detected_ok)
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).also { it.marginStart = VoidTheme.dpToPx(uiContext, 12f) }
+                setOnClickListener {
+                    host.hideOverlay(overlay)
+                    activeUsbPopupOverlay = null
+                    if (drive.isOtgDirect) {
+                        localFilesScreen.requestOpenUsbDrive(drive)
+                        navigateTo(Destination.LocalFiles(UsbOtgManager.buildUsbPath(drive.id, "")))
+                    } else if (drive.osRootDir != null) {
+                        dirNavigator.resetRoot(drive.osRootDir)
+                        navigateTo(Destination.LocalFiles(drive.osRootDir.absolutePath))
+                    }
+                }
+            }
+
+        buttonsRow.addView(btnCancel)
+        buttonsRow.addView(btnOk)
+        card.addView(buttonsRow)
+        overlay.addView(card)
+        activeUsbPopupOverlay = overlay
+        host.showOverlay(overlay)
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -890,6 +1020,10 @@ class VRPresentation(
                 onNavigate = { dest -> navigateTo(dest) },
                 onBack = { handleBack() },
             )
+
+        UsbOtgManager.ensureInitialized(uiContext)
+        UsbOtgManager.addListener(usbStateListener)
+        rootContainer.post { checkAndPromptForUsbDrives() }
     }
 
     // ---- Máquina de telas ----

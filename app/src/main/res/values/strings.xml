@@ -188,6 +188,16 @@
 
     <!-- Local file browser (VRPresentation.renderLocalFiles / FileAdapter) -->
     <string name="browser_title_local_files">Local Files</string>
+    <string name="browser_storage_internal">Internal Storage</string>
+    <string name="browser_storage_usb_format">USB: %1$s</string>
+    <string name="browser_storage_usb_default">USB Drive</string>
+    <string name="usb_detected_title">USB Drive Detected</string>
+    <string name="usb_detected_message">External USB drive \"%1$s\" was detected. Tap OK to grant access and browse it in Local Files.</string>
+    <string name="usb_detected_ready_message">External USB drive \"%1$s\" is connected and ready to browse in Local Files.</string>
+    <string name="usb_detected_ok">OK</string>
+    <string name="usb_detected_cancel">Cancel</string>
+    <string name="usb_folder_item_format">USB Drive: %1$s</string>
+    <string name="usb_folder_permission_needed_format">USB Drive: %1$s (Tap to Allow)</string>
     <string name="browser_row_up">Go up one level</string>
     <string name="browser_label_size_mb_format">%1$.1f MB</string>
     <string name="browser_label_size_gb_format">%1$.2f GB</string>

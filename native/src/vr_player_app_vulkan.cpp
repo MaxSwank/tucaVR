@@ -73,6 +73,7 @@
 #include "bed_mode.h"
 #include "controls_autohide.h"
 #include "dominant_hand.h"
+#include "skybox_gestures.h"
 #include "video_layer.h"
 #include "ycbcr_format.h"
 #include "layer_settings.h"
@@ -1366,9 +1367,9 @@ struct AppState {
     XrAction bButtonAction = XR_NULL_HANDLE;    // .../right/input/b/click
     XrAction yButtonAction = XR_NULL_HANDLE;    // .../left/input/y/click
     XrAction menuAction = XR_NULL_HANDLE;       // .../left/input/menu/click
-    XrAction thumbstickAction = XR_NULL_HANDLE; // vector2f, ambas as maos
-    XrAction squeezeAction = XR_NULL_HANDLE;    // float, .../right/input/squeeze/value
-    XrAction hapticAction = XR_NULL_HANDLE;     // vibration output, ambas as maos
+    XrAction thumbstickAction = XR_NULL_HANDLE; // vector2f, both hands
+    XrAction squeezeAction = XR_NULL_HANDLE;    // float, both hands (.../squeeze/value)
+    XrAction hapticAction = XR_NULL_HANDLE;     // vibration output, both hands
 
     // UI Interaction state
     bool isTouchDown = false;
@@ -1507,6 +1508,9 @@ struct AppState {
     // AVSphericalMapping). Mantida separada de sceneYawOffset para preservar a orientação
     // calibrada de cabeça do usuário no espaço Stage do OpenXR.
     float videoSphereYawOffset = 0.0f;
+    float videoSpherePitchOffset = 0.0f;
+    float videoSphereZoom = 1.0f;
+    XrVector3f prevDragRayDir = {0.0f, 0.0f, -1.0f};
     XrVector3f sceneTranslationOffset = {0.0f, 0.0f, 0.0f};
     bool needsOsRecenter = false;
     // Dispara uma calibracao inicial no 1o frame com pose valida, pra cena
@@ -1544,9 +1548,18 @@ struct AppState {
 
     // Fase 0.3 Seção 2: Grab & Drag da tela virtual (T2.5)
     bool isScreenGrabbed = false;
+    bool isTriggerDraggingScreen = false;
     float grabDistance = 2.0f;
     XrVector3f screenGrabOffsetBase = {0.0f, 0.0f, 0.0f};
     bool isHoveringScreen = false;
+
+    // Skybox VR-style gesture & joystick state machines
+    vrplayer::TriggerScreenGestureState triggerScreenGesture;
+    vrplayer::ButtonLongPressState byLongPress;
+    vrplayer::ThumbstickActionState thumbstickActions;
+    vrplayer::TwoHandPinchZoomState twoHandPinchZoom;
+    bool bothHandsPinching = false;
+    float twoHandPinchSpan = 0.0f;
 
     // Menu long-press = recenter manual (Etapa 6)
     float menuHoldTime = 0.0f;
@@ -10868,6 +10881,8 @@ void RenderFrame(AppState& state) {
                 // do usuário em sceneYawOffset. Pitch e roll são deliberadamente ignorados para manter
                 // o horizonte nivelado e prevenir enjoo de movimento (simulator sickness) em VR.
                 state.videoSphereYawOffset = -initYaw;
+                state.videoSpherePitchOffset = 0.0f;
+                state.videoSphereZoom = 1.0f;
                 LOGI("Video: Applied initial sphere orientation from metadata (yaw=%.2f rad / %.1f deg)",
                      initYaw, initYaw * 180.0f / 3.14159265f);
             }
@@ -11179,11 +11194,22 @@ void RenderFrame(AppState& state) {
                 if (useDirectVideo) {
                     RecordVideoHole(state, cmd, fb, extent, mvp, proj, view, headCenter, views[eye].pose.position, eye, sphereMode, false);
                 } else if (sphereMode || stereoFlat) {
-                    const Mat4 sphereRot = state.bedModeEnabled ?
-                        Mat4Multiply(state.sceneOrientationMatrix, Mat4RotationY(sphereMode ? state.videoSphereYawOffset : 0.0f)) :
-                        Mat4RotationY(state.sceneYawOffset + (sphereMode ? state.videoSphereYawOffset : 0.0f));
+                    const Mat4 sphereUserRot = sphereMode
+                        ? Mat4Multiply(Mat4RotationY(state.videoSphereYawOffset),
+                                       Mat4RotationX(state.videoSpherePitchOffset))
+                        : Mat4Identity();
+                    const Mat4 sphereRot = state.bedModeEnabled
+                        ? Mat4Multiply(state.sceneOrientationMatrix, sphereUserRot)
+                        : Mat4Multiply(Mat4RotationY(state.sceneYawOffset), sphereUserRot);
+                    XrVector3f spherePos = headCenter;
+                    if (sphereMode) {
+                        const float zoomShift =
+                            vrplayer::ComputeSphereZoomForwardShift(kSphereRadius, state.videoSphereZoom);
+                        const XrVector3f sphereFwd = vrplayer::ExtractForwardVector(sphereRot);
+                        spherePos = Vec3Sub(headCenter, Vec3Scale(sphereFwd, zoomShift));
+                    }
                     const Mat4 sphereModel = Mat4Multiply(
-                        Mat4Translation(headCenter.x, headCenter.y, headCenter.z),
+                        Mat4Translation(spherePos.x, spherePos.y, spherePos.z),
                         sphereRot);
                     const Mat4 effectiveSphereModel = IsFisheyeMode(state.screenMode)
                         ? Mat4Multiply(sphereModel, Mat4Scale(kSphereRadius, kSphereRadius, kSphereRadius))
@@ -11513,13 +11539,27 @@ void RenderFrame(AppState& state) {
                 const void* settingsChain = state.supportsMqsr ? &videoSettings[i] : nullptr;
 
                 if (equirectVideo) {
-                    // Same orientation as the eye-buffer sphere, whose U = 0.5 faces -Z. Radius 0 is an infinite
-                    // sphere, matching a mesh that follows the head. The photo sphere takes no metadata yaw.
+                    // Same orientation as the eye-buffer sphere, whose U = 0.5 faces -Z. When zoom == 1.0,
+                    // radius 0 is an infinite sphere; when zoomed, we place it at kSphereRadius and shift
+                    // its center along the forward axis so the front hemisphere moves closer/farther.
+                    const Mat4 sphereUserRot = photoShown
+                        ? Mat4Identity()
+                        : Mat4Multiply(Mat4RotationY(state.videoSphereYawOffset),
+                                       Mat4RotationX(state.videoSpherePitchOffset));
                     const Mat4 sphereRotation =
                         photoShown ? state.sceneOrientationMatrix
                         : state.bedModeEnabled
-                            ? Mat4Multiply(state.sceneOrientationMatrix, Mat4RotationY(state.videoSphereYawOffset))
-                            : Mat4RotationY(state.sceneYawOffset + state.videoSphereYawOffset);
+                            ? Mat4Multiply(state.sceneOrientationMatrix, sphereUserRot)
+                            : Mat4Multiply(Mat4RotationY(state.sceneYawOffset), sphereUserRot);
+                    const float effectiveZoom = photoShown ? 1.0f : state.videoSphereZoom;
+                    const bool zoomed = std::fabs(effectiveZoom - 1.0f) >= 1e-3f;
+                    XrVector3f equirectPos = headCenter;
+                    if (zoomed) {
+                        const float zoomShift =
+                            vrplayer::ComputeSphereZoomForwardShift(kSphereRadius, effectiveZoom);
+                        const XrVector3f sphereFwd = vrplayer::ExtractForwardVector(sphereRotation);
+                        equirectPos = Vec3Sub(headCenter, Vec3Scale(sphereFwd, zoomShift));
+                    }
                     const vrplayer::EquirectLayerAngles angles = vrplayer::ComputeEquirectLayerAngles(layerSource.mode);
                     XrCompositionLayerEquirect2KHR& equirect = videoEquirects[i];
                     equirect = {XR_TYPE_COMPOSITION_LAYER_EQUIRECT2_KHR};
@@ -11527,9 +11567,9 @@ void RenderFrame(AppState& state) {
                     equirect.space = state.localSpace;
                     equirect.eyeVisibility = visibility;
                     equirect.subImage = subImage;
-                    equirect.pose.position = headCenter;
+                    equirect.pose.position = equirectPos;
                     equirect.pose.orientation = QuatFromMat4(sphereRotation);
-                    equirect.radius = 0.0f;
+                    equirect.radius = zoomed ? kSphereRadius : 0.0f;
                     equirect.centralHorizontalAngle = angles.centralHorizontal;
                     equirect.upperVerticalAngle = angles.upperVertical;
                     equirect.lowerVerticalAngle = angles.lowerVertical;

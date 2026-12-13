@@ -39,6 +39,8 @@
 
     <!-- Obrigatório para apps de Realidade Virtual Imersiva (6DoF) -->
     <uses-feature android:name="android.hardware.vr.headtracking" android:required="true" android:version="1" />
+    <!-- USB Host mode for external USB SSD / flash drives via UsbManager (4XVR/Skybox style) -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <!-- Suporte a Hand Tracking / Permite lançamento mesmo quando controles Touch estiverem em standby -->
     <uses-feature android:name="oculus.software.handtracking" android:required="false" />
     <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />

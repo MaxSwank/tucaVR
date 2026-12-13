@@ -1068,6 +1068,16 @@ class VRActivity : NativeActivity() {
             }
         }
 
+        @JvmStatic
+        fun onNativeSkipTrack(
+            activity: VRActivity,
+            delta: Int,
+        ) {
+            activity.runOnUiThread {
+                activity.skipTrack(delta)
+            }
+        }
+
         private const val PICK_VIDEO_REQUEST_CODE = 1001
         private const val PICK_ENVIRONMENT_REQUEST_CODE = 1002
         private const val PICK_LUT_REQUEST_CODE = 1003
@@ -1800,6 +1810,49 @@ class VRActivity : NativeActivity() {
             is PlaybackSource.Dlna -> src.title
             is PlaybackSource.Webdav -> src.path.substringAfterLast("/")
         }
+
+    private var folderSkipActions: List<() -> Unit> = emptyList()
+    private var folderSkipIndex: Int = -1
+
+    fun setFolderSkipQueue(
+        playActions: List<() -> Unit>,
+        currentIndex: Int,
+    ) {
+        folderSkipActions = playActions
+        folderSkipIndex = currentIndex
+    }
+
+    fun skipTrack(delta: Int) {
+        if (delta == 0) return
+        if (playlistQueueManager.currentPlaylist != null) {
+            if (delta > 0) {
+                playlistQueueManager.playNext()
+            } else {
+                playlistQueueManager.playPrevious()
+            }
+            return
+        }
+        if (folderSkipActions.size > 1 && folderSkipIndex in folderSkipActions.indices) {
+            val nextIdx = (folderSkipIndex + delta).mod(folderSkipActions.size)
+            folderSkipIndex = nextIdx
+            folderSkipActions[nextIdx].invoke()
+            return
+        }
+        val localSrc = currentPlaybackSource as? PlaybackSource.LocalFile ?: return
+        val currentFile = File(localSrc.path)
+        val siblings =
+            currentFile.parentFile
+                ?.listFiles()
+                ?.filter { !it.isDirectory && com.tucavr.filebrowser.mediaTypeForExtension(it.extension) == com.tucavr.filebrowser.MediaType.VIDEO }
+                ?.sortedBy { it.name.lowercase() }
+                .orEmpty()
+        if (siblings.size <= 1) return
+        val idx = siblings.indexOfFirst { it.absolutePath == currentFile.absolutePath }
+        if (idx < 0) return
+        val nextIdx = (idx + delta).mod(siblings.size)
+        val target = siblings[nextIdx]
+        playFile(target.absolutePath, target.length(), null)
+    }
 
     fun playFile(
         filePath: String,

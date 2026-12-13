@@ -179,6 +179,16 @@
 
     <!-- File Browser local (VRPresentation.renderLocalFiles / FileAdapter) -->
     <string name="browser_title_local_files">Archivos locales</string>
+    <string name="browser_storage_internal">Almacenamiento interno</string>
+    <string name="browser_storage_usb_format">USB: %1$s</string>
+    <string name="browser_storage_usb_default">Unidad USB</string>
+    <string name="usb_detected_title">Unidad USB detectada</string>
+    <string name="usb_detected_message">Se detecto la unidad USB externa \"%1$s\". Toca OK para otorgar acceso y explorarla en Archivos locales.</string>
+    <string name="usb_detected_ready_message">La unidad USB externa \"%1$s\" esta conectada y lista para explorar en Archivos locales.</string>
+    <string name="usb_detected_ok">OK</string>
+    <string name="usb_detected_cancel">Cancelar</string>
+    <string name="usb_folder_item_format">Unidad USB: %1$s</string>
+    <string name="usb_folder_permission_needed_format">Unidad USB: %1$s (Toca para permitir)</string>
     <string name="browser_row_up">Subir un nivel</string>
     <string name="browser_label_size_mb_format">%1$.1f MB</string>
     <string name="browser_label_size_gb_format">%1$.2f GB</string>

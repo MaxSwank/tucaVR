@@ -219,6 +219,10 @@ dependencies {
     // Epic #102 / R4 / #106: Lottie intro animation sequence on main VR presentation panel
     implementation("com.airbnb.android:lottie:6.7.1")
 
+    // USB OTG / external SSD mass storage support (FAT32 via libaums + exFAT/NTFS/ext via java-fs)
+    implementation("me.jahnen.libaums:core:0.10.0")
+    implementation("me.jahnen:java-fs:0.1.4")
+
     // JVM unit tests (app/src/test) — the file browser's pure logic
     // (MediaSorter, DirectoryNavigator, DirectoryLister, the ThumbnailGenerator
     // cache key) runs directly on the JVM, with no emulator/Robolectric,
