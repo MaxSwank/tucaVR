@@ -503,6 +503,17 @@ class VRActivity : NativeActivity() {
 
         applyTaskDescription()
 
+        // Restore persisted global Volume and Random states on app launch
+        isRandomSkipEnabled = globalVolumePrefs.getBoolean("global_random_skip", false)
+        playlistQueueManager.setPlaybackMode(
+            if (isRandomSkipEnabled) {
+                com.tucavr.playlist.PlaybackMode.SHUFFLE
+            } else {
+                com.tucavr.playlist.PlaybackMode.NORMAL
+            },
+        )
+        runCatching { nativeSetVolume(getGlobalVolume()) }
+
         (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
             ?.registerAudioDeviceCallback(audioDeviceCallback, null)
 
@@ -1769,6 +1780,9 @@ class VRActivity : NativeActivity() {
         }
         nativeSetSpeed(activeVideoPlaybackSpeed)
         controlsPresentation?.syncPlaybackSpeed(activeVideoPlaybackSpeed)
+        nativeSetVolume(getGlobalVolume())
+        controlsPresentation?.syncVolume(getGlobalVolume())
+        controlsPresentation?.syncRandomSkipState(isRandomSkipEnabled)
         nativeSetColorAdjustments(
             activeVideoBrightness,
             activeVideoContrast,
@@ -1837,6 +1851,15 @@ class VRActivity : NativeActivity() {
         }
 
     private val videoProfileStore by lazy { com.tucavr.history.VideoProfileStore(this) }
+    private val globalVolumePrefs by lazy { getSharedPreferences("tucavr_global_prefs", MODE_PRIVATE) }
+
+    fun getGlobalVolume(): Float = globalVolumePrefs.getFloat("global_volume", 1.0f).coerceIn(0.0f, 1.0f)
+
+    fun setGlobalVolume(volume: Float) {
+        val clamped = if (volume.isFinite()) volume.coerceIn(0.0f, 1.0f) else 1.0f
+        globalVolumePrefs.edit().putFloat("global_volume", clamped).apply()
+        nativeSetVolume(clamped)
+    }
     private var activeVideoProfileKey: String? = null
     private var activeVideoProfileTitle: String = ""
     private var activeVideoScreenFormat: Int? = null
@@ -1992,6 +2015,7 @@ class VRActivity : NativeActivity() {
 
     fun toggleRandomSkip(): Boolean {
         isRandomSkipEnabled = !isRandomSkipEnabled
+        globalVolumePrefs.edit().putBoolean("global_random_skip", isRandomSkipEnabled).apply()
         if (isRandomSkipEnabled && folderSkipActions.size > 1 && folderSkipIndex in folderSkipActions.indices) {
             randomSkipDeck.reset(folderSkipActions.size, folderSkipIndex)
         }

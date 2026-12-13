@@ -62,7 +62,7 @@ class VRControlsPresentation(
     internal val viewCache = ControlsViewCache()
     private var currentPopupView: View? = null
     private var currentSpeed: Float = 1.0f
-    private var currentVolume: Float = 1.0f
+    private var currentVolume: Float = activity.getGlobalVolume()
 
     private lateinit var popupContainer: FrameLayout
     private lateinit var seekBar: SeekBar
@@ -242,6 +242,10 @@ class VRControlsPresentation(
         if (::btnDelete.isInitialized) {
             btnDelete.style = if (activeType == ControlsMenuType.DELETE_CONFIRM) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY
         }
+    }
+
+    fun syncVolume(volume: Float) {
+        currentVolume = volume.coerceIn(0.0f, 1.0f)
     }
 
     fun syncRandomSkipState(enabled: Boolean) {
@@ -617,7 +621,7 @@ class VRControlsPresentation(
             currentVolume = currentVolume,
             onVolumeChanged = { volume ->
                 currentVolume = volume
-                activity.nativeSetVolume(volume)
+                activity.setGlobalVolume(volume)
             },
             onDismiss = { dismissOpenPopup() },
         )

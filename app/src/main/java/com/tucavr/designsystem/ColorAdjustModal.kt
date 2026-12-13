@@ -140,15 +140,18 @@ class ColorAdjustModal(
         val resetBtn =
             VoidButton(
                 context,
-                VoidButtonStyle.SECONDARY,
+                VoidButtonStyle.PRIMARY,
+                isCompact = true,
             ).apply {
                 text = context.getString(R.string.color_modal_reset)
+                textSize = 18f
+                minimumWidth = VoidTheme.dpToPx(context, 120f)
                 layoutParams =
                     LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         VoidTheme.dpToPx(context, 48f),
                     ).apply {
-                        rightMargin = VoidTheme.dpToPx(context, 12f)
+                        rightMargin = VoidTheme.dpToPx(context, 14f)
                     }
                 setOnClickListener { resetAll() }
             }
