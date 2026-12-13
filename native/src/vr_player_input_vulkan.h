@@ -1895,6 +1895,23 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
             state.controlsIdleTime = kUiAutoHideSeconds;
             state.controlsAlpha = 0.0f;
             FireHaptic(state, activeHapticPath, 0.3f, 15000000 /* 15ms */);
+        } else if (stickRes.isScrubbing && state.lastKnownProgressTotal > 0.0f) {
+            if (stickRes.scrubStarted) {
+                state.scrubTargetSeconds = state.lastKnownProgressCurrent;
+                FireHaptic(state, activeHapticPath, 0.25f, 20000000 /* 20ms */);
+            }
+            if (stickRes.scrubDeltaSeconds != 0.0f) {
+                state.scrubTargetSeconds = std::clamp(
+                    state.scrubTargetSeconds + stickRes.scrubDeltaSeconds,
+                    0.0f,
+                    state.lastKnownProgressTotal);
+                seek_video_playback(state.scrubTargetSeconds);
+                FireHaptic(state, activeHapticPath, 0.12f, 8000000 /* 8ms */);
+            }
+            state.controlsExplicitlyDismissed = true;
+            state.dismissRayDir = state.lastRayDir;
+            state.controlsIdleTime = kUiAutoHideSeconds;
+            state.controlsAlpha = 0.0f;
         } else if (stickRes.anyStickActive &&
                    stickRes.trackSkipDelta == 0 &&
                    stickRes.volumeDelta == 0.0f &&

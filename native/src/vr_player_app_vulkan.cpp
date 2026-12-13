@@ -1588,6 +1588,7 @@ struct AppState {
     // seek() e uma operacao pesada, updateMediaProgress nao precisa rodar a 60fps).
     int frameCount = 0;
     float seekRepeatCooldown = 0.0f;
+    float scrubTargetSeconds = 0.0f;
     float lastKnownProgressCurrent = 0.0f;
     float lastKnownProgressTotal = 0.0f;
 

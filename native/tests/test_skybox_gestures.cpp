@@ -89,18 +89,41 @@ static void TestThumbstickControlsBothHands() {
     ThumbstickInput in{};
     in.hasActiveMedia = true;
 
-    // Right thumbstick right -> Seek +10s with cooldown
+    // Right thumbstick right -> initial quick Seek +10s
     in.rightX = 0.9f;
     auto r = ResolveThumbstickActions(in, st, 0.016f);
     assert(ApproxEq(r.seekDeltaSeconds, kSeekJumpSeconds));
+    assert(!r.isScrubbing && !r.scrubStarted);
     assert(r.trackSkipDelta == 0 && ApproxEq(r.zoomWidthDelta, 0.0f));
 
-    // Cooldown prevents immediate repeat
-    r = ResolveThumbstickActions(in, st, 0.10f);
-    assert(ApproxEq(r.seekDeltaSeconds, 0.0f));
-    // After cooldown expires -> seeks again
-    r = ResolveThumbstickActions(in, st, 0.40f);
-    assert(ApproxEq(r.seekDeltaSeconds, kSeekJumpSeconds));
+    // Holding < 2.0s does NOT start scrubbing or spam repeated jumps
+    r = ResolveThumbstickActions(in, st, 1.50f);
+    assert(ApproxEq(r.seekDeltaSeconds, 0.0f) && !r.isScrubbing && !r.scrubStarted);
+
+    // Reaching 2.0s hold enters continuous forward scrub mode
+    r = ResolveThumbstickActions(in, st, 0.55f);
+    assert(r.scrubStarted && r.isScrubbing && r.scrubDeltaSeconds > 0.0f);
+
+    // Continuing to hold keeps scrubbing at step intervals
+    r = ResolveThumbstickActions(in, st, 0.25f);
+    assert(!r.scrubStarted && r.isScrubbing && r.scrubDeltaSeconds > 0.0f);
+
+    // Releasing thumbstick immediately stops scrubbing
+    in.rightX = 0.0f;
+    r = ResolveThumbstickActions(in, st, 0.016f);
+    assert(r.scrubEnded && !r.isScrubbing && ApproxEq(r.scrubDeltaSeconds, 0.0f));
+
+    // Holding left for >= 2.0s scrubs backward
+    in.leftX = -1.0f;
+    r = ResolveThumbstickActions(in, st, 0.016f);
+    assert(ApproxEq(r.seekDeltaSeconds, -kSeekJumpSeconds));
+    r = ResolveThumbstickActions(in, st, 1.90f);
+    assert(!r.isScrubbing);
+    r = ResolveThumbstickActions(in, st, 0.20f);
+    assert(r.scrubStarted && r.isScrubbing && r.scrubDeltaSeconds < 0.0f);
+    in.leftX = 0.0f;
+    r = ResolveThumbstickActions(in, st, 0.016f);
+    assert(r.scrubEnded && !r.isScrubbing);
 
     // Left thumbstick up (no grip) -> Zoom in
     in = {};

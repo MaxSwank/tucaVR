@@ -14,6 +14,9 @@ constexpr float kLongPressResetSeconds = 0.60f;
 constexpr float kThumbstickDeadzone = 0.20f;
 constexpr float kSeekJumpSeconds = 10.0f;
 constexpr float kSeekRepeatSeconds = 0.45f;
+constexpr float kScrubHoldThresholdSeconds = 2.0f;
+constexpr float kScrubStepIntervalSeconds = 0.20f;
+constexpr float kScrubMaxSpeedSecPerSec = 30.0f;
 constexpr float kTrackSkipRepeatSeconds = 0.65f;
 constexpr float kZoomSpeedMetersPerSec = 1.6f;
 constexpr float kSphereZoomSpeedPerSec = 0.9f;
@@ -208,17 +211,25 @@ struct ThumbstickInput {
 struct ThumbstickActionState {
     float seekCooldown = 0.0f;
     float trackSkipCooldown = 0.0f;
+    int horizontalHoldDir = 0; // -1 = left, +1 = right, 0 = neutral
+    float horizontalHoldTime = 0.0f;
+    bool isScrubbing = false;
+    float scrubStepCooldown = 0.0f;
     bool wasZooming = false;
 };
 
 struct ThumbstickActionResult {
     bool anyStickActive = false;
-    float seekDeltaSeconds = 0.0f; // Non-zero when a seek jump should fire (+10s / -10s)
-    int trackSkipDelta = 0;        // +1 = next track, -1 = previous track
-    float zoomWidthDelta = 0.0f;   // Delta in meters to apply to flat/curved screen bound width
-    float sphereZoomDelta = 0.0f;  // Delta in zoom factor to apply to 180/360/fisheye sphere zoom
-    bool zoomEnded = false;        // True when user releases zoom stick (persist transform)
-    float volumeDelta = 0.0f;      // Delta in [0..1] volume units
+    float seekDeltaSeconds = 0.0f;  // Non-zero when a quick seek jump should fire (+10s / -10s)
+    bool scrubStarted = false;      // True on the frame 2s hold enters continuous scrub mode
+    bool isScrubbing = false;       // True while continuously scrubbing (held >= 2s)
+    bool scrubEnded = false;        // True on the frame the stick is released from scrub mode
+    float scrubDeltaSeconds = 0.0f; // Non-zero scrub step while isScrubbing (+ forward, - backward)
+    int trackSkipDelta = 0;         // +1 = next track, -1 = previous track
+    float zoomWidthDelta = 0.0f;    // Delta in meters to apply to flat/curved screen bound width
+    float sphereZoomDelta = 0.0f;   // Delta in zoom factor to apply to 180/360/fisheye sphere zoom
+    bool zoomEnded = false;         // True when user releases zoom stick (persist transform)
+    float volumeDelta = 0.0f;       // Delta in [0..1] volume units
 };
 
 inline float ApplyAxisDeadzone(float value, float deadzone = kThumbstickDeadzone) {
@@ -237,6 +248,17 @@ inline ThumbstickActionResult ResolveThumbstickActions(const ThumbstickInput &in
 
     state.seekCooldown = std::max(0.0f, state.seekCooldown - safeDt);
     state.trackSkipCooldown = std::max(0.0f, state.trackSkipCooldown - safeDt);
+    state.scrubStepCooldown = std::max(0.0f, state.scrubStepCooldown - safeDt);
+
+    auto stopHorizontalHold = [&]() {
+        if (state.isScrubbing) {
+            state.isScrubbing = false;
+            out.scrubEnded = true;
+        }
+        state.horizontalHoldDir = 0;
+        state.horizontalHoldTime = 0.0f;
+        state.scrubStepCooldown = 0.0f;
+    };
 
     const float lx = in.leftScrollingPanel ? 0.0f : ApplyAxisDeadzone(in.leftX);
     const float ly = in.leftScrollingPanel ? 0.0f : ApplyAxisDeadzone(in.leftY);
@@ -257,6 +279,7 @@ inline ThumbstickActionResult ResolveThumbstickActions(const ThumbstickInput &in
     // Secondary trigger (Grip or non-pointer trigger) + horizontal stick ALWAYS skips tracks,
     // even if the controller happens to be pointing at the screen.
     if (out.anyStickActive && skipModifier && std::fabs(ax) >= std::fabs(ay)) {
+        stopHorizontalHold();
         if (state.wasZooming) {
             state.wasZooming = false;
             out.zoomEnded = true;
@@ -270,6 +293,7 @@ inline ThumbstickActionResult ResolveThumbstickActions(const ThumbstickInput &in
 
     // While actively grabbing/dragging a screen or browser, the drag handler owns the stick.
     if (in.isScreenGrabbed || in.isBrowserGrabbed) {
+        stopHorizontalHold();
         if (state.wasZooming) {
             state.wasZooming = false;
             out.zoomEnded = true;
@@ -278,6 +302,7 @@ inline ThumbstickActionResult ResolveThumbstickActions(const ThumbstickInput &in
     }
 
     bool zoomingThisFrame = false;
+    bool horizontalSeekHeldThisFrame = false;
 
     if (out.anyStickActive) {
         // Axis dominance prevents accidental diagonal seeks while zooming or zooms while seeking.
@@ -288,9 +313,38 @@ inline ThumbstickActionResult ResolveThumbstickActions(const ThumbstickInput &in
             }
         } else {
             if (horizontalDominant) {
-                if (in.hasActiveMedia && state.seekCooldown <= 0.0f) {
-                    out.seekDeltaSeconds = (ax > 0.0f) ? kSeekJumpSeconds : -kSeekJumpSeconds;
-                    state.seekCooldown = kSeekRepeatSeconds;
+                if (in.hasActiveMedia) {
+                    horizontalSeekHeldThisFrame = true;
+                    const int dir = (ax > 0.0f) ? 1 : -1;
+                    if (state.horizontalHoldDir != dir) {
+                        // Fresh horizontal push (or direction flip): fire quick +/-10s jump and start 2s hold timer.
+                        if (state.isScrubbing) {
+                            state.isScrubbing = false;
+                            out.scrubEnded = true;
+                        }
+                        state.horizontalHoldDir = dir;
+                        state.horizontalHoldTime = 0.0f;
+                        state.scrubStepCooldown = 0.0f;
+                        if (state.seekCooldown <= 0.0f) {
+                            out.seekDeltaSeconds = (dir > 0) ? kSeekJumpSeconds : -kSeekJumpSeconds;
+                            state.seekCooldown = kSeekRepeatSeconds;
+                        }
+                    } else {
+                        // Same direction still held: wait 2.0s, then continuously scrub until released.
+                        state.horizontalHoldTime += safeDt;
+                        if (state.horizontalHoldTime >= kScrubHoldThresholdSeconds) {
+                            if (!state.isScrubbing) {
+                                state.isScrubbing = true;
+                                out.scrubStarted = true;
+                                state.scrubStepCooldown = 0.0f;
+                            }
+                            out.isScrubbing = true;
+                            if (state.scrubStepCooldown <= 0.0f) {
+                                out.scrubDeltaSeconds = ax * kScrubMaxSpeedSecPerSec * kScrubStepIntervalSeconds;
+                                state.scrubStepCooldown = kScrubStepIntervalSeconds;
+                            }
+                        }
+                    }
                 }
             } else {
                 if (screenActive && !in.isSphereMode) {
@@ -302,6 +356,10 @@ inline ThumbstickActionResult ResolveThumbstickActions(const ThumbstickInput &in
                 }
             }
         }
+    }
+
+    if (!horizontalSeekHeldThisFrame) {
+        stopHorizontalHold();
     }
 
     if (state.wasZooming && !zoomingThisFrame) {
