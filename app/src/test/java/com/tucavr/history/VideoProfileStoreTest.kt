@@ -71,4 +71,36 @@ class VideoProfileStoreTest {
         assertEquals(6, loaded.screenFormat)
         assertEquals(1.5f, loaded.playbackSpeed, 1e-4f)
     }
+
+    @Test
+    fun `persists color adjustments across reloads and progress saves`() {
+        val dir = tempFolder.newFolder("video_profiles_color")
+        val store1 = VideoProfileStore(dir)
+        val key = "usb://otg_1_2_3/Movies/hdr_clip.mp4"
+
+        store1.save(videoKey = key, title = "hdr_clip.mp4", lastPlayedMs = 15_000L, durationMs = 200_000L)
+        store1.updateColorAdjustments(
+            videoKey = key,
+            title = "hdr_clip.mp4",
+            brightness = 0.15f,
+            contrast = 1.25f,
+            saturation = 1.40f,
+            shadows = 0.22f,
+            colorTintHue = 210f,
+            colorTintStrength = 0.35f,
+        )
+        // Progress save preserves color settings
+        store1.save(videoKey = key, title = "hdr_clip.mp4", lastPlayedMs = 60_000L, durationMs = 200_000L)
+
+        val store2 = VideoProfileStore(dir)
+        val loaded = store2.load(key)
+        assertNotNull(loaded)
+        assertEquals(60_000L, loaded!!.lastPlayedMs)
+        assertEquals(0.15f, loaded.brightness, 1e-4f)
+        assertEquals(1.25f, loaded.contrast, 1e-4f)
+        assertEquals(1.40f, loaded.saturation, 1e-4f)
+        assertEquals(0.22f, loaded.shadows, 1e-4f)
+        assertEquals(210f, loaded.colorTintHue, 1e-3f)
+        assertEquals(0.35f, loaded.colorTintStrength, 1e-4f)
+    }
 }

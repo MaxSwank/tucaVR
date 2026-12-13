@@ -1769,6 +1769,22 @@ class VRActivity : NativeActivity() {
         }
         nativeSetSpeed(activeVideoPlaybackSpeed)
         controlsPresentation?.syncPlaybackSpeed(activeVideoPlaybackSpeed)
+        nativeSetColorAdjustments(
+            activeVideoBrightness,
+            activeVideoContrast,
+            activeVideoSaturation,
+            activeVideoShadows,
+            activeVideoTintHue,
+            activeVideoTintStrength,
+        )
+        controlsPresentation?.syncColorAdjustments(
+            activeVideoBrightness,
+            activeVideoContrast,
+            activeVideoSaturation,
+            activeVideoShadows,
+            activeVideoTintHue,
+            activeVideoTintStrength,
+        )
         val fov = fisheyeFovStore.get(source.historyKey())
         nativeSetFisheyeFov(fov)
         applyPassthroughMaskForSource(source)
@@ -1825,7 +1841,54 @@ class VRActivity : NativeActivity() {
     private var activeVideoProfileTitle: String = ""
     private var activeVideoScreenFormat: Int? = null
     private var activeVideoPlaybackSpeed: Float = 1.0f
+    var activeVideoBrightness: Float = 0.0f
+        private set
+    var activeVideoContrast: Float = 1.0f
+        private set
+    var activeVideoSaturation: Float = 1.0f
+        private set
+    var activeVideoShadows: Float = 0.0f
+        private set
+    var activeVideoTintHue: Float = 0.0f
+        private set
+    var activeVideoTintStrength: Float = 0.0f
+        private set
     private var lastProfileSaveAtMs: Long = 0L
+
+    fun onVideoColorAdjustmentsChanged(
+        brightness: Float,
+        contrast: Float,
+        saturation: Float,
+        shadows: Float,
+        tintHue: Float,
+        tintStrength: Float,
+    ) {
+        activeVideoBrightness = if (brightness.isFinite()) brightness.coerceIn(-0.5f, 0.5f) else 0.0f
+        activeVideoContrast = if (contrast.isFinite()) contrast.coerceIn(0.5f, 1.5f) else 1.0f
+        activeVideoSaturation = if (saturation.isFinite()) saturation.coerceIn(0.0f, 2.0f) else 1.0f
+        activeVideoShadows = if (shadows.isFinite()) shadows.coerceIn(-0.5f, 0.5f) else 0.0f
+        activeVideoTintHue = if (tintHue.isFinite()) ((tintHue % 360f) + 360f) % 360f else 0.0f
+        activeVideoTintStrength = if (tintStrength.isFinite()) tintStrength.coerceIn(0.0f, 1.0f) else 0.0f
+        nativeSetColorAdjustments(
+            activeVideoBrightness,
+            activeVideoContrast,
+            activeVideoSaturation,
+            activeVideoShadows,
+            activeVideoTintHue,
+            activeVideoTintStrength,
+        )
+        val key = activeVideoProfileKey ?: return
+        videoProfileStore.updateColorAdjustments(
+            videoKey = key,
+            title = activeVideoProfileTitle,
+            brightness = activeVideoBrightness,
+            contrast = activeVideoContrast,
+            saturation = activeVideoSaturation,
+            shadows = activeVideoShadows,
+            colorTintHue = activeVideoTintHue,
+            colorTintStrength = activeVideoTintStrength,
+        )
+    }
 
     fun onVideoScreenFormatChanged(screenFormat: Int?) {
         activeVideoScreenFormat = screenFormat?.takeIf { it >= 0 }
@@ -1855,6 +1918,12 @@ class VRActivity : NativeActivity() {
                 durationMs = (totalSec * 1000f).toLong(),
                 screenFormat = activeVideoScreenFormat,
                 playbackSpeed = activeVideoPlaybackSpeed,
+                brightness = activeVideoBrightness,
+                contrast = activeVideoContrast,
+                saturation = activeVideoSaturation,
+                shadows = activeVideoShadows,
+                colorTintHue = activeVideoTintHue,
+                colorTintStrength = activeVideoTintStrength,
                 updatedAtMs = now,
             )
         }
@@ -1872,6 +1941,12 @@ class VRActivity : NativeActivity() {
             durationMs = (lastMediaProgressTotal * 1000f).toLong(),
             screenFormat = activeVideoScreenFormat,
             playbackSpeed = activeVideoPlaybackSpeed,
+            brightness = activeVideoBrightness,
+            contrast = activeVideoContrast,
+            saturation = activeVideoSaturation,
+            shadows = activeVideoShadows,
+            colorTintHue = activeVideoTintHue,
+            colorTintStrength = activeVideoTintStrength,
             updatedAtMs = now,
         )
     }
@@ -1893,6 +1968,12 @@ class VRActivity : NativeActivity() {
         activeVideoProfileTitle = title
         activeVideoScreenFormat = existingProfile?.screenFormat
         activeVideoPlaybackSpeed = existingProfile?.playbackSpeed ?: 1.0f
+        activeVideoBrightness = existingProfile?.brightness ?: 0.0f
+        activeVideoContrast = existingProfile?.contrast ?: 1.0f
+        activeVideoSaturation = existingProfile?.saturation ?: 1.0f
+        activeVideoShadows = existingProfile?.shadows ?: 0.0f
+        activeVideoTintHue = existingProfile?.colorTintHue ?: 0.0f
+        activeVideoTintStrength = existingProfile?.colorTintStrength ?: 0.0f
         lastMediaProgressCurrent = resolvedResumeMs / 1000f
         lastMediaProgressTotal = 0f
         lastProfileSaveAtMs = System.currentTimeMillis()
@@ -2222,6 +2303,8 @@ class VRActivity : NativeActivity() {
             if (pfd != null) {
                 val fd = pfd.detachFd()
                 val fdPath = "/proc/self/fd/$fd"
+                val title = displayNameOf(uri) ?: uri.lastPathSegment ?: "video"
+                prepareVideoProfileForPlayback(uri.toString(), title, null)
                 val source = PlaybackSource.LocalFile(fdPath, 0L)
                 updateCurrentPlaybackSource(source)
                 controlsPresentation?.updateTitle(currentPlaybackSource?.let { resolveSourceTitle(it) } ?: "Desconhecido")
@@ -2244,6 +2327,16 @@ class VRActivity : NativeActivity() {
             currentPlaybackSource?.let {
                 historyTracker.flushProgress(lastMediaProgressCurrent, lastMediaProgressTotal)
             }
+            flushActiveVideoProfile()
+            activeVideoProfileKey = null
+            activeVideoBrightness = 0.0f
+            activeVideoContrast = 1.0f
+            activeVideoSaturation = 1.0f
+            activeVideoShadows = 0.0f
+            activeVideoTintHue = 0.0f
+            activeVideoTintStrength = 0.0f
+            nativeSetColorAdjustments(0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f)
+            controlsPresentation?.syncColorAdjustments(0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f)
             historyTracker.stopTracking()
             updateCurrentPlaybackSource(null)
             currentSessionId = null
@@ -3246,6 +3339,15 @@ class VRActivity : NativeActivity() {
     external fun nativeSetHdrLuminance(luminance: Float)
 
     external fun nativeSetNightMode(enabled: Boolean)
+
+    external fun nativeSetColorAdjustments(
+        brightness: Float,
+        contrast: Float,
+        saturation: Float,
+        shadows: Float,
+        tintHue: Float,
+        tintStrength: Float,
+    )
 
     // Fase 0.3 Seção 5: Hand Tracking / Gestos (XR_EXT_hand_tracking).
     external fun nativeSetHandTrackingEnabled(enabled: Boolean)

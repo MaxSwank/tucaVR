@@ -972,4 +972,13 @@
     <string name="settings_restore_defaults_confirm_message">Todas las preferencias (vídeo, iluminación, audio, controles, idioma y tiempo de espera de red) volverán a los valores de fábrica. Los servidores guardados, contraseñas e historial no se eliminarán.</string>
     <string name="settings_restore_defaults_confirm_action">Restaurar</string>
 
+    <!-- Modal de Ajuste de Color e Imagen (estilo 4XVR) -->
+    <string name="player_btn_color">Color e Imagen</string>
+    <string name="color_modal_title">Color e Imagen</string>
+    <string name="color_modal_reset">Restablecer</string>
+    <string name="color_label_brightness">Brillo</string>
+    <string name="color_label_contrast">Contraste</string>
+    <string name="color_label_saturation">Saturación</string>
+    <string name="color_label_shadows">Sombras</string>
+    <string name="color_label_wheel">Rueda de Color</string>
 </resources>

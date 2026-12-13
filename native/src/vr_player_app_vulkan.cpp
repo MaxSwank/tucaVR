@@ -72,6 +72,7 @@
 #include "screen_layout.h"
 #include "bed_mode.h"
 #include "controls_autohide.h"
+#include "color_grading.h"
 #include "dominant_hand.h"
 #include "skybox_gestures.h"
 #include "video_layer.h"
@@ -388,6 +389,13 @@ std::atomic<int32_t> g_dominantHandMode{0};
 std::atomic<bool> g_recenterRequested{false};
 std::atomic<float> g_screenCurvature{0.0f};
 std::atomic<bool> g_screenCurvatureDirty{false};
+std::atomic<float> g_colorBrightness{0.0f};
+std::atomic<float> g_colorContrast{1.0f};
+std::atomic<float> g_colorSaturation{1.0f};
+std::atomic<float> g_colorShadows{0.0f};
+std::atomic<float> g_colorTintHue{0.0f};
+std::atomic<float> g_colorTintStrength{0.0f};
+std::atomic<uint64_t> g_colorAdjustGeneration{0};
 // Forced screen aspect as width << 32 | height (0 = follow the content), packed so the render thread never reads a
 // width from one request with the height of another.
 std::atomic<uint64_t> g_screenAspect{0};
@@ -1169,7 +1177,7 @@ struct AppState {
     VkDeviceMemory controlsImageMemory = VK_NULL_HANDLE;
     VkImageView controlsImageView = VK_NULL_HANDLE;
     VkDescriptorSet controlsDescriptorSet = VK_NULL_HANDLE;
-    float controlsAlpha = 1.0f;
+    float controlsAlpha = 0.0f;
     bool controlsHasFrame = false;
 
     // Painel Modal frontal flutuante (3o Quad, kModalTexWidth x kModalTexHeight)
@@ -1380,11 +1388,11 @@ struct AppState {
     XrVector3f prevRayDir = {0,0,-1};
     float controllerStationaryTime = 0.0f;
     bool isControllerStationary = false;
-    bool controlsExplicitlyDismissed = false;
+    bool controlsExplicitlyDismissed = true;
     XrVector3f dismissRayDir = {0,0,-1};
     bool isTriggerPressed = false;
     float uiIdleTime = 0.0f;
-    float controlsIdleTime = 0.0f;
+    float controlsIdleTime = 999.0f;
     float lastUvX = 0.0f;
     float lastUvY = 0.0f;
     float lastHitDist = -1.0f;
@@ -3684,14 +3692,13 @@ void DestroyLutResources(AppState& state) {
 }
 
 void UpdateLut(AppState& state) {
-    if (get_video_lut_generation == nullptr) {
+    const uint64_t rustLutGen = (get_video_lut_generation != nullptr) ? get_video_lut_generation() : 0;
+    const uint64_t colorGen = g_colorAdjustGeneration.load(std::memory_order_acquire);
+    const uint64_t combinedGen = (rustLutGen << 24) ^ (colorGen + (rustLutGen * 0x9e3779b97f4a7c15ULL));
+    if (combinedGen == state.lutGeneration) {
         return;
     }
-    uint64_t gen = get_video_lut_generation();
-    if (gen == state.lutGeneration) {
-        return;
-    }
-    state.lutGeneration = gen;
+    state.lutGeneration = combinedGen;
 
     uint32_t size = 0;
     std::vector<uint8_t> lutData;
@@ -3707,7 +3714,22 @@ void UpdateLut(AppState& state) {
         }
     }
 
-    UploadLut3DTexture(state, lutData.empty() ? nullptr : lutData.data(), size);
+    ColorAdjustParams adjust{};
+    adjust.brightness = g_colorBrightness.load(std::memory_order_relaxed);
+    adjust.contrast = g_colorContrast.load(std::memory_order_relaxed);
+    adjust.saturation = g_colorSaturation.load(std::memory_order_relaxed);
+    adjust.shadows = g_colorShadows.load(std::memory_order_relaxed);
+    adjust.colorTintHue = g_colorTintHue.load(std::memory_order_relaxed);
+    adjust.colorTintStrength = g_colorTintStrength.load(std::memory_order_relaxed);
+
+    if (!adjust.IsNeutral()) {
+        std::vector<uint8_t> bakedData;
+        uint32_t bakedSize = 0;
+        BakeColorAdjustLut3D(lutData.empty() ? nullptr : lutData.data(), size, adjust, bakedData, bakedSize);
+        UploadLut3DTexture(state, bakedData.data(), bakedSize);
+    } else {
+        UploadLut3DTexture(state, lutData.empty() ? nullptr : lutData.data(), size);
+    }
 }
 
 // Estagio 3: cria VkSamplerYcbcrConversion + sampler imutavel + descriptor

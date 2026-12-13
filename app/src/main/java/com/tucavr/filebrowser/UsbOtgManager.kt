@@ -265,8 +265,10 @@ object UsbOtgManager {
         device: UsbDevice,
     ) {
         val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return
-        // Dual-mode UAS/BOT SSDs (e.g. Sabrent JMicron) may be left in AltSetting 1 (UAS, proto 0x62)
-        // by the kernel driver; explicitly switch to AltSetting 0 (BOT, proto 0x50) and issue a BOT reset.
+        // Dual-mode UAS/BOT SSDs (e.g. Sabrent JMicron, SanDisk Extreme 55AE) may be left in
+        // AltSetting 1 (UAS, proto 0x62) by the kernel driver; explicitly switch to AltSetting 0
+        // (BOT, proto 0x50), perform USB BOT Reset Recovery, clear endpoint halts, and drain any
+        // SCSI Unit Attention via REQUEST SENSE so libaums does not hit its 36>18 buffer bug.
         var botInterface: android.hardware.usb.UsbInterface? = null
         for (i in 0 until device.interfaceCount) {
             val iface = device.getInterface(i)
@@ -279,13 +281,44 @@ object UsbOtgManager {
             }
         }
         val iface = botInterface ?: return
+        var epIn: android.hardware.usb.UsbEndpoint? = null
+        var epOut: android.hardware.usb.UsbEndpoint? = null
+        for (i in 0 until iface.endpointCount) {
+            val ep = iface.getEndpoint(i)
+            if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                if (ep.direction == UsbConstants.USB_DIR_IN) epIn = ep
+                else epOut = ep
+            }
+        }
         val conn = runCatching { usbManager.openDevice(device) }.getOrNull() ?: return
         try {
             if (conn.claimInterface(iface, true)) {
                 val setOk = conn.setInterface(iface)
                 // USB Mass Storage Bulk-Only Mass Storage Reset (bRequest = 0xFF)
                 val resetRes = conn.controlTransfer(0x21, 0xFF, 0, iface.id, null, 0, 1000)
-                Log.i(TAG, "USB BOT prep for ${device.productName}: setInterface=$setOk botReset=$resetRes")
+                // Spec-recommended settle delay for bridge controllers (SanDisk/ASMedia/JMicron)
+                Thread.sleep(150)
+                // CLEAR_FEATURE(ENDPOINT_HALT) on both Bulk-IN and Bulk-OUT endpoints
+                val clearIn = epIn?.let { conn.controlTransfer(0x02, 0x01, 0, it.address, null, 0, 1000) } ?: -99
+                val clearOut = epOut?.let { conn.controlTransfer(0x02, 0x01, 0, it.address, null, 0, 1000) } ?: -99
+
+                var senseStatus = -99
+                var turStatus = -99
+                if (epIn != null && epOut != null) {
+                    // Drain SCSI Unit Attention (REQUEST SENSE 0x03, 18 bytes) + TEST UNIT READY (0x00)
+                    senseStatus = sendBotCommand(conn, epOut, epIn, tag = 1, cdb = byteArrayOf(0x03, 0, 0, 0, 18, 0), dataInLen = 18)
+                    turStatus = sendBotCommand(conn, epOut, epIn, tag = 2, cdb = byteArrayOf(0x00, 0, 0, 0, 0, 0), dataInLen = 0)
+                    if (turStatus == 1) {
+                        // One more REQUEST SENSE if TEST UNIT READY reported a second Unit Attention
+                        senseStatus = sendBotCommand(conn, epOut, epIn, tag = 3, cdb = byteArrayOf(0x03, 0, 0, 0, 18, 0), dataInLen = 18)
+                        turStatus = sendBotCommand(conn, epOut, epIn, tag = 4, cdb = byteArrayOf(0x00, 0, 0, 0, 0, 0), dataInLen = 0)
+                    }
+                }
+                Log.i(
+                    TAG,
+                    "USB BOT prep for ${device.productName}: setInterface=$setOk botReset=$resetRes " +
+                        "clearIn=$clearIn clearOut=$clearOut sense=$senseStatus tur=$turStatus",
+                )
                 conn.releaseInterface(iface)
             }
         } catch (e: Exception) {
@@ -293,6 +326,54 @@ object UsbOtgManager {
         } finally {
             runCatching { conn.close() }
         }
+    }
+
+    private fun sendBotCommand(
+        conn: android.hardware.usb.UsbDeviceConnection,
+        epOut: android.hardware.usb.UsbEndpoint,
+        epIn: android.hardware.usb.UsbEndpoint,
+        tag: Int,
+        cdb: ByteArray,
+        dataInLen: Int,
+    ): Int {
+        val cbw = ByteArray(31)
+        // 'USBC' signature (0x43425355 little-endian)
+        cbw[0] = 0x55
+        cbw[1] = 0x53
+        cbw[2] = 0x42
+        cbw[3] = 0x43
+        cbw[4] = (tag and 0xFF).toByte()
+        cbw[5] = ((tag shr 8) and 0xFF).toByte()
+        cbw[6] = ((tag shr 16) and 0xFF).toByte()
+        cbw[7] = ((tag shr 24) and 0xFF).toByte()
+        cbw[8] = (dataInLen and 0xFF).toByte()
+        cbw[9] = ((dataInLen shr 8) and 0xFF).toByte()
+        cbw[10] = ((dataInLen shr 16) and 0xFF).toByte()
+        cbw[11] = ((dataInLen shr 24) and 0xFF).toByte()
+        cbw[12] = if (dataInLen > 0) 0x80.toByte() else 0x00
+        cbw[13] = 0 // LUN 0
+        cbw[14] = cdb.size.toByte()
+        System.arraycopy(cdb, 0, cbw, 15, cdb.size.coerceAtMost(16))
+
+        val outWritten = conn.bulkTransfer(epOut, cbw, cbw.size, 2000)
+        if (outWritten < 0) {
+            conn.controlTransfer(0x02, 0x01, 0, epOut.address, null, 0, 1000)
+            return -1
+        }
+        if (dataInLen > 0) {
+            val dataBuf = ByteArray(dataInLen)
+            val read = conn.bulkTransfer(epIn, dataBuf, dataBuf.size, 2000)
+            if (read < 0) {
+                conn.controlTransfer(0x02, 0x01, 0, epIn.address, null, 0, 1000)
+            }
+        }
+        val csw = ByteArray(13)
+        var cswRead = conn.bulkTransfer(epIn, csw, csw.size, 2000)
+        if (cswRead < 0) {
+            conn.controlTransfer(0x02, 0x01, 0, epIn.address, null, 0, 1000)
+            cswRead = conn.bulkTransfer(epIn, csw, csw.size, 2000)
+        }
+        return if (cswRead >= 13) (csw[12].toInt() and 0xFF) else -2
     }
 
     private fun mountOtgDeviceBlocking(
@@ -304,52 +385,64 @@ object UsbOtgManager {
             if (mountedOtg.containsKey(id)) return true
             JavaFsBridge.ensureRegistered()
 
-            resetToBulkOnlyTransport(context, targetDevice)
+            var lastError: Exception? = null
+            for (attempt in 1..2) {
+                resetToBulkOnlyTransport(context, targetDevice)
 
-            val otgDevices = runCatching { UsbMassStorageDevice.getMassStorageDevices(context) }.getOrNull().orEmpty()
-            val msd = otgDevices.firstOrNull { otgIdFor(it.usbDevice) == id } ?: return false
-            return try {
-                msd.init()
-                val partitions = msd.partitions
-                if (partitions.isEmpty()) {
-                    Log.w(TAG, "USB device $id has no readable partitions")
-                    runCatching { msd.close() }
-                    lastFailedMountMs[id] = System.currentTimeMillis()
-                    return false
-                }
-
-                // Log every partition and skip EFI/UEFI system partitions (GPT Partition 1 on Windows/macOS SSDs)
-                // in favor of the largest user data partition.
-                val efiLabels = setOf("EFI", "UEFI", "EUFI", "ESP", "EFI SYSTEM", "SYSTEM")
-                partitions.forEachIndexed { idx, part ->
-                    val pLabel = runCatching { part.fileSystem.volumeLabel.trim() }.getOrDefault("")
-                    val pCap = runCatching { part.fileSystem.capacity }.getOrDefault(0L)
-                    Log.i(TAG, "USB device $id partition[$idx]: label='$pLabel' capacity=$pCap")
-                }
-
-                val nonEfiPartitions =
-                    partitions.filter { part ->
-                        val pLabel = runCatching { part.fileSystem.volumeLabel.trim().uppercase() }.getOrDefault("")
-                        pLabel !in efiLabels
+                val otgDevices = runCatching { UsbMassStorageDevice.getMassStorageDevices(context) }.getOrNull().orEmpty()
+                val msd = otgDevices.firstOrNull { otgIdFor(it.usbDevice) == id } ?: return false
+                try {
+                    msd.init()
+                    val partitions = msd.partitions
+                    if (partitions.isEmpty()) {
+                        Log.w(TAG, "USB device $id has no readable partitions (attempt $attempt)")
+                        runCatching { msd.close() }
+                        if (attempt == 1) {
+                            Thread.sleep(250)
+                            continue
+                        }
+                        lastFailedMountMs[id] = System.currentTimeMillis()
+                        return false
                     }
-                val selectedPartition =
-                    (if (nonEfiPartitions.isNotEmpty()) nonEfiPartitions else partitions)
-                        .maxByOrNull { part -> runCatching { part.fileSystem.capacity }.getOrDefault(0L) }
-                        ?: partitions.first()
 
-                val fs = selectedPartition.fileSystem
-                val productName = runCatching { targetDevice.productName }.getOrNull()?.trim().orEmpty()
-                val volLabel = fs.volumeLabel.trim().ifBlank { productName.ifBlank { "USB Drive" } }
-                lastFailedMountMs.remove(id)
-                mountedOtg[id] = MountedOtgVolume(id = id, device = msd, label = volLabel, rootFile = fs.rootDirectory)
-                Log.i(TAG, "Mounted USB OTG drive '$volLabel' ($id), capacity=${fs.capacity} (out of ${partitions.size} partitions)")
-                true
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to mount USB OTG device $id", e)
-                runCatching { msd.close() }
-                lastFailedMountMs[id] = System.currentTimeMillis()
-                false
+                    // Log every partition and skip EFI/UEFI system partitions (GPT Partition 1 on Windows/macOS SSDs)
+                    // in favor of the largest user data partition.
+                    val efiLabels = setOf("EFI", "UEFI", "EUFI", "ESP", "EFI SYSTEM", "SYSTEM")
+                    partitions.forEachIndexed { idx, part ->
+                        val pLabel = runCatching { part.fileSystem.volumeLabel.trim() }.getOrDefault("")
+                        val pCap = runCatching { part.fileSystem.capacity }.getOrDefault(0L)
+                        Log.i(TAG, "USB device $id partition[$idx]: label='$pLabel' capacity=$pCap")
+                    }
+
+                    val nonEfiPartitions =
+                        partitions.filter { part ->
+                            val pLabel = runCatching { part.fileSystem.volumeLabel.trim().uppercase() }.getOrDefault("")
+                            pLabel !in efiLabels
+                        }
+                    val selectedPartition =
+                        (if (nonEfiPartitions.isNotEmpty()) nonEfiPartitions else partitions)
+                            .maxByOrNull { part -> runCatching { part.fileSystem.capacity }.getOrDefault(0L) }
+                            ?: partitions.first()
+
+                    val fs = selectedPartition.fileSystem
+                    val productName = runCatching { targetDevice.productName }.getOrNull()?.trim().orEmpty()
+                    val volLabel = fs.volumeLabel.trim().ifBlank { productName.ifBlank { "USB Drive" } }
+                    lastFailedMountMs.remove(id)
+                    mountedOtg[id] = MountedOtgVolume(id = id, device = msd, label = volLabel, rootFile = fs.rootDirectory)
+                    Log.i(TAG, "Mounted USB OTG drive '$volLabel' ($id), capacity=${fs.capacity} (out of ${partitions.size} partitions)")
+                    return true
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.w(TAG, "USB OTG mount attempt $attempt failed for $id: ${e.message}")
+                    runCatching { msd.close() }
+                    if (attempt == 1) {
+                        Thread.sleep(300)
+                    }
+                }
             }
+            Log.e(TAG, "Failed to mount USB OTG device $id after retries", lastError)
+            lastFailedMountMs[id] = System.currentTimeMillis()
+            return false
         }
 
     fun isUsbPath(path: String): Boolean = path.startsWith(USB_PATH_PREFIX)

@@ -746,6 +746,13 @@ extern std::atomic<int32_t> g_dominantHandMode;
 extern std::atomic<bool> g_recenterRequested;
 extern std::atomic<float> g_screenCurvature;
 extern std::atomic<bool> g_screenCurvatureDirty;
+extern std::atomic<float> g_colorBrightness;
+extern std::atomic<float> g_colorContrast;
+extern std::atomic<float> g_colorSaturation;
+extern std::atomic<float> g_colorShadows;
+extern std::atomic<float> g_colorTintHue;
+extern std::atomic<float> g_colorTintStrength;
+extern std::atomic<uint64_t> g_colorAdjustGeneration;
 extern std::atomic<uint64_t> g_screenAspect;
 extern std::atomic<bool> g_screenAspectDirty;
 extern std::atomic<bool> g_setScreenTransformRequested;
@@ -757,6 +764,32 @@ extern std::atomic<float> g_requestedScreenScaleY;
 extern std::atomic<bool> g_environmentChangeRequested;
 extern char g_requestedEnvironmentId[64];
 extern std::mutex g_environmentMutex;
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_tucavr_VRActivity_nativeSetColorAdjustments(
+    JNIEnv*,
+    jobject,
+    jfloat brightness,
+    jfloat contrast,
+    jfloat saturation,
+    jfloat shadows,
+    jfloat tintHue,
+    jfloat tintStrength) {
+    float b = std::clamp(static_cast<float>(brightness), -0.5f, 0.5f);
+    float c = std::clamp(static_cast<float>(contrast), 0.5f, 1.5f);
+    float s = std::clamp(static_cast<float>(saturation), 0.0f, 2.0f);
+    float sh = std::clamp(static_cast<float>(shadows), -0.5f, 0.5f);
+    float h = std::fmod(static_cast<float>(tintHue), 360.0f);
+    if (h < 0.0f) h += 360.0f;
+    float t = std::clamp(static_cast<float>(tintStrength), 0.0f, 1.0f);
+    g_colorBrightness.store(b, std::memory_order_relaxed);
+    g_colorContrast.store(c, std::memory_order_relaxed);
+    g_colorSaturation.store(s, std::memory_order_relaxed);
+    g_colorShadows.store(sh, std::memory_order_relaxed);
+    g_colorTintHue.store(h, std::memory_order_relaxed);
+    g_colorTintStrength.store(t, std::memory_order_relaxed);
+    g_colorAdjustGeneration.fetch_add(1, std::memory_order_release);
+}
 
 // Fase 0.3 Seção 2: Passthrough / Mixed Reality.
 extern "C" JNIEXPORT void JNICALL

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 // Cinematic Color Grading & Tone Mapping (Hable Filmic on max(R, G, B) + Cubic Contrast S-Curve).
 // Provides the exact C++ reference for functions executed in Vulkan shaders (video.frag, stereo.frag,
@@ -290,4 +291,126 @@ inline void SampleLut3DTrilinear(const uint8_t *rgba8, uint32_t size, float r, f
     outR = c.r;
     outG = c.g;
     outB = c.b;
+}
+
+// 4XVR-style per-video picture & color wheel adjustment parameters.
+struct ColorAdjustParams {
+    float brightness = 0.0f;        // [-0.5, +0.5], 0.0 = neutral
+    float contrast = 1.0f;          // [0.5, 1.5], 1.0 = neutral
+    float saturation = 1.0f;        // [0.0, 2.0], 1.0 = neutral
+    float shadows = 0.0f;           // [-0.5, +0.5], 0.0 = neutral
+    float colorTintHue = 0.0f;      // [0.0, 360.0) degrees around color wheel
+    float colorTintStrength = 0.0f; // [0.0, 1.0], 0.0 = center (neutral)
+
+    bool IsNeutral() const {
+        return std::abs(brightness) < 1e-4f && std::abs(contrast - 1.0f) < 1e-4f &&
+               std::abs(saturation - 1.0f) < 1e-4f && std::abs(shadows) < 1e-4f &&
+               colorTintStrength < 1e-4f;
+    }
+};
+
+inline ColorRgb HsvHueToRgb(float hueDeg) {
+    float h = std::fmod(hueDeg, 360.0f);
+    if (h < 0.0f) {
+        h += 360.0f;
+    }
+    const float sector = h / 60.0f;
+    const int i = static_cast<int>(std::floor(sector)) % 6;
+    const float f = sector - std::floor(sector);
+    switch (i) {
+    case 0:
+        return {1.0f, f, 0.0f};
+    case 1:
+        return {1.0f - f, 1.0f, 0.0f};
+    case 2:
+        return {0.0f, 1.0f, f};
+    case 3:
+        return {0.0f, 1.0f - f, 1.0f};
+    case 4:
+        return {f, 0.0f, 1.0f};
+    default:
+        return {1.0f, 0.0f, 1.0f - f};
+    }
+}
+
+// Applies Brightness, Contrast, Saturation, and Color Wheel Tint to an sRGB-encoded [0, 1] triplet.
+inline ColorRgb ApplyColorAdjustments(ColorRgb c, const ColorAdjustParams &p) {
+    const float brightness = std::clamp(p.brightness, -0.5f, 0.5f);
+    const float contrast = std::clamp(p.contrast, 0.5f, 1.5f);
+    const float saturation = std::clamp(p.saturation, 0.0f, 2.0f);
+    const float shadows = std::clamp(p.shadows, -0.5f, 0.5f);
+    const float tintStrength = std::clamp(p.colorTintStrength, 0.0f, 1.0f);
+
+    // 1. Brightness
+    float r = c.r + brightness;
+    float g = c.g + brightness;
+    float b = c.b + brightness;
+
+    // 2. Shadows (smooth lift/deepen on darker tones without blowing out highlights)
+    if (std::abs(shadows) > 1e-4f) {
+        const float y = std::clamp(0.2126f * r + 0.7152f * g + 0.0722f * b, 0.0f, 1.0f);
+        const float inv = 1.0f - y;
+        const float shadowWeight = inv * inv;
+        const float delta = shadows * shadowWeight * 0.65f;
+        r += delta;
+        g += delta;
+        b += delta;
+    }
+
+    // 3. Contrast (pivoted around 0.5 mid-gray)
+    r = (r - 0.5f) * contrast + 0.5f;
+    g = (g - 0.5f) * contrast + 0.5f;
+    b = (b - 0.5f) * contrast + 0.5f;
+
+    // 3. Saturation (Rec.709 luminance)
+    const float luma = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+    r = luma + (r - luma) * saturation;
+    g = luma + (g - luma) * saturation;
+    b = luma + (b - luma) * saturation;
+
+    // 4. Color wheel white-balance / tint shift
+    if (tintStrength > 1e-4f) {
+        const ColorRgb wheel = HsvHueToRgb(p.colorTintHue);
+        const float avg = std::max((wheel.r + wheel.g + wheel.b) / 3.0f, 1e-4f);
+        const float mixAmt = tintStrength * 0.45f;
+        const float gainR = 1.0f + ((wheel.r / avg) - 1.0f) * mixAmt;
+        const float gainG = 1.0f + ((wheel.g / avg) - 1.0f) * mixAmt;
+        const float gainB = 1.0f + ((wheel.b / avg) - 1.0f) * mixAmt;
+        r *= gainR;
+        g *= gainG;
+        b *= gainB;
+    }
+
+    return {std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f)};
+}
+
+// Bakes ColorAdjustParams (composed on top of an optional base 3D LUT) into a 17x17x17 RGBA8 3D LUT
+// ready for UploadLut3DTexture(). Zero per-pixel GPU overhead across all Vulkan video shaders.
+inline void BakeColorAdjustLut3D(const uint8_t *baseRgba8, uint32_t baseSize, const ColorAdjustParams &params,
+                                 std::vector<uint8_t> &outRgba8, uint32_t &outSize) {
+    constexpr uint32_t kLutSize = 17u;
+    outSize = kLutSize;
+    outRgba8.resize(static_cast<size_t>(kLutSize) * kLutSize * kLutSize * 4u);
+    const float denom = static_cast<float>(kLutSize - 1u);
+
+    size_t offset = 0;
+    for (uint32_t b = 0; b < kLutSize; ++b) {
+        const float fb = static_cast<float>(b) / denom;
+        for (uint32_t g = 0; g < kLutSize; ++g) {
+            const float fg = static_cast<float>(g) / denom;
+            for (uint32_t r = 0; r < kLutSize; ++r) {
+                const float fr = static_cast<float>(r) / denom;
+                ColorRgb base{fr, fg, fb};
+                if (baseRgba8 != nullptr && baseSize >= 2u) {
+                    SampleLut3DTrilinear(baseRgba8, baseSize, fr, fg, fb, base.r, base.g, base.b);
+                }
+                const ColorRgb adj = ApplyColorAdjustments(base, params);
+                outRgba8[offset + 0] = static_cast<uint8_t>(std::lround(adj.r * 255.0f));
+                outRgba8[offset + 1] = static_cast<uint8_t>(std::lround(adj.g * 255.0f));
+                outRgba8[offset + 2] = static_cast<uint8_t>(std::lround(adj.b * 255.0f));
+                outRgba8[offset + 3] = 255u;
+                offset += 4u;
+            }
+        }
+    }
 }

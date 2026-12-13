@@ -7,6 +7,7 @@ enum class ControlsMenuType {
     FORMAT_3D,
     SCREEN,
     ENVIRONMENT,
+    COLOR,
     SUBTITLES,
     AUDIO,
     SPEED,

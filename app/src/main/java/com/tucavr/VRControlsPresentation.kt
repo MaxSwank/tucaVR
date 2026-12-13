@@ -18,6 +18,7 @@ import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import com.tucavr.designsystem.AudioTrackModal
+import com.tucavr.designsystem.ColorAdjustModal
 import com.tucavr.designsystem.EnvironmentSelectorModal
 import com.tucavr.designsystem.PlaylistModal
 import com.tucavr.designsystem.ScreenFormatModal
@@ -76,6 +77,7 @@ class VRControlsPresentation(
     private lateinit var btnFormat: VoidIconButton
     private lateinit var btnScreen: VoidIconButton
     private lateinit var btnEnvironment: VoidIconButton
+    private lateinit var btnColorPalette: VoidIconButton
     private lateinit var btnSubtitles: VoidIconButton
     private lateinit var btnAudio: VoidIconButton
     private lateinit var btnSpeed: TextView
@@ -177,6 +179,7 @@ class VRControlsPresentation(
                 ControlsMenuType.FORMAT_3D -> createFormat3dModal()
                 ControlsMenuType.SCREEN -> createScreenModal()
                 ControlsMenuType.ENVIRONMENT -> createEnvironmentModal()
+                ControlsMenuType.COLOR -> createColorModal()
                 ControlsMenuType.SUBTITLES -> createSubtitlesModal()
                 ControlsMenuType.AUDIO -> createAudioModal()
                 ControlsMenuType.SPEED -> createSpeedModal()
@@ -205,6 +208,9 @@ class VRControlsPresentation(
         if (::btnEnvironment.isInitialized) {
             btnEnvironment.style = if (activeType == ControlsMenuType.ENVIRONMENT) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY
         }
+        if (::btnColorPalette.isInitialized) {
+            btnColorPalette.style = if (activeType == ControlsMenuType.COLOR) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY
+        }
         if (::btnQueue.isInitialized) {
             btnQueue.style = if (activeType == ControlsMenuType.PLAYLIST) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY
         }
@@ -231,6 +237,44 @@ class VRControlsPresentation(
             btnVolume.style = if (activeType == ControlsMenuType.VOLUME) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY
         }
     }
+
+    fun syncColorAdjustments(
+        brightness: Float,
+        contrast: Float,
+        saturation: Float,
+        shadows: Float,
+        tintHue: Float,
+        tintStrength: Float,
+    ) {
+        activity.runOnUiThread {
+            (currentPopupView as? ColorAdjustModal)?.syncValues(
+                newBrightness = brightness,
+                newContrast = contrast,
+                newSaturation = saturation,
+                newShadows = shadows,
+                newTintHue = tintHue,
+                newTintStrength = tintStrength,
+            )
+        }
+    }
+
+    private fun createColorModal(): View =
+        ColorAdjustModal(
+            context = uiContext,
+            initialBrightness = activity.activeVideoBrightness,
+            initialContrast = activity.activeVideoContrast,
+            initialSaturation = activity.activeVideoSaturation,
+            initialShadows = activity.activeVideoShadows,
+            initialTintHue = activity.activeVideoTintHue,
+            initialTintStrength = activity.activeVideoTintStrength,
+            onChanged = { b, c, s, sh, h, t ->
+                activity.onVideoColorAdjustmentsChanged(b, c, s, sh, h, t)
+            },
+            onReset = {
+                activity.onVideoColorAdjustmentsChanged(0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f)
+            },
+            onDismiss = { dismissOpenPopup() },
+        )
 
     private fun createFormat3dModal(): View {
         val currentSource = activity.currentPlaybackSource
@@ -1235,6 +1279,25 @@ class VRControlsPresentation(
                 setOnClickListener { toggleMenu(ControlsMenuType.ENVIRONMENT) }
             }
         leftGroup.addView(btnEnvironment)
+
+        btnColorPalette =
+            VoidIconButton(
+                uiContext,
+                R.drawable.icon_palette,
+                VoidButtonStyle.SECONDARY,
+                isCircular = true,
+                isTransparent = true,
+            ).apply {
+                minimumWidth = secondaryIconPx
+                minimumHeight = secondaryIconPx
+                layoutParams =
+                    LinearLayout.LayoutParams(secondaryIconPx, secondaryIconPx).apply {
+                        leftMargin = VoidTheme.dpToPx(uiContext, 10f)
+                    }
+                contentDescription = uiContext.getString(R.string.player_btn_color)
+                setOnClickListener { toggleMenu(ControlsMenuType.COLOR) }
+            }
+        leftGroup.addView(btnColorPalette)
 
         btnQueue =
             VoidIconButton(

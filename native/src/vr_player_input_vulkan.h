@@ -804,19 +804,9 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
             state.controllerStationaryTime = 0.0f;
             state.isControllerStationary = false;
         }
-
-        // Se os controles foram explicitamente dispensados por botão (B/Y/Menu), movimento intencional
-        // da mão (> 10° de deflexão angular do raio) limpa o estado de dispensa para permitir reabertura.
-        if (state.controlsExplicitlyDismissed) {
-            float dismissDot = Vec3Dot(state.lastRayDir, state.dismissRayDir);
-            if (dismissDot < 0.985f) {
-                state.controlsExplicitlyDismissed = false;
-            }
-        }
     } else {
         state.controllerStationaryTime = 0.0f;
         state.isControllerStationary = false;
-        state.controlsExplicitlyDismissed = false;
     }
     state.prevRayOrigin = state.lastRayOrigin;
     state.prevRayDir = state.lastRayDir;
@@ -853,7 +843,6 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
     bool keyboardActive = get_keyboard_active() != 0;
     if (::g_requestUiPanelVisible.exchange(false)) {
         state.uiIdleTime = 0.0f;
-        state.controlsExplicitlyDismissed = false;
     }
     if (::g_requestUiPanelHidden.exchange(false)) {
         state.uiAlpha = 0.0f;
@@ -903,8 +892,9 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
     vrplayer::ControlsActivity controlsActivity;
     controlsActivity.hasActiveMedia = state.hasActiveMedia;
     controlsActivity.isPlaying = isPlaying;
-    controlsActivity.hitScreen = hitScreen;
-    controlsActivity.hoveringControls = (currentHitPanel == 2);
+    // Keep the black player menu permanently hidden unless explicitly toggled by clicking Trigger.
+    controlsActivity.hitScreen = false;
+    controlsActivity.hoveringControls = (currentHitPanel == 2) && !state.controlsExplicitlyDismissed;
     controlsActivity.touchHeldOnControls = state.isTouchDown && state.activePanel == 2;
     controlsActivity.controllerStationary = state.isControllerStationary;
     controlsActivity.explicitlyDismissed = state.controlsExplicitlyDismissed;
@@ -920,11 +910,14 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
     constexpr float kUiAutoHideStationarySeconds = 1.0f;
     float effectiveControlsTimeout =
         vrplayer::ControlsAutoHideTimeout(controlsActivity, kUiAutoHideSeconds, kUiAutoHideStationarySeconds);
+    if (state.controlsIdleTime >= effectiveControlsTimeout) {
+        state.controlsExplicitlyDismissed = true;
+    }
     float effectiveUiTimeout = (state.isControllerStationary && isVideoPlaying) ? kUiAutoHideStationarySeconds : kUiAutoHideSeconds;
 
     vrplayer::PanelVisibilityInput visibility;
     visibility.uiAwake = state.uiIdleTime < effectiveUiTimeout;
-    visibility.controlsAwake = state.controlsIdleTime < effectiveControlsTimeout;
+    visibility.controlsAwake = !state.controlsExplicitlyDismissed && (state.controlsIdleTime < effectiveControlsTimeout);
     visibility.hasActiveMedia = state.hasActiveMedia;
     visibility.browserActive = state.browserActive;
     visibility.statsFullActive = state.statsFullActive;
@@ -935,6 +928,7 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
     if (!state.hasActiveMedia) {
         state.controlsIdleTime = kUiAutoHideSeconds;
         state.controlsAlpha = 0.0f;
+        state.controlsExplicitlyDismissed = true;
     }
     float modalTargetAlpha = state.modalActive ? 1.0f : 0.0f;
     float fadeStep = (kUiFadeDuration > 0.0f) ? dt / kUiFadeDuration : 1.0f;
@@ -951,8 +945,17 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
         uint32_t feedbackSeq = static_cast<uint32_t>(feedbackEvent >> 32);
         if (feedbackSeq != state.feedbackSeq) {
             state.feedbackSeq = feedbackSeq;
-            state.feedbackKind = static_cast<vrplayer::FeedbackKind>(feedbackEvent & 0xFFFFFFFFu);
-            state.feedbackHoldTime = 0.0f;
+            const auto nextKind = static_cast<vrplayer::FeedbackKind>(feedbackEvent & 0xFFFFFFFFu);
+            if (nextKind == vrplayer::FeedbackKind::SeekForward ||
+                nextKind == vrplayer::FeedbackKind::SeekBackward) {
+                // Do not show the center seek arrow overlay over the video.
+                if (state.feedbackKind != vrplayer::FeedbackKind::Pause) {
+                    state.feedbackKind = vrplayer::FeedbackKind::None;
+                }
+            } else {
+                state.feedbackKind = nextKind;
+                state.feedbackHoldTime = 0.0f;
+            }
         } else {
             state.feedbackHoldTime += dt;
         }
@@ -1146,18 +1149,9 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
         //     * Long-press (>= 0.6s): recenter view & reset screen position/zoom
         const bool buttonPlayPause = (currA && !state.prevA) || (currX && !state.prevX);
 
-        if ((currA && !state.prevA) || (currX && !state.prevX) || (currTrigger && !prevTrigger)) {
-            state.controlsExplicitlyDismissed = false;
-        }
-
         if (buttonPlayPause && !keyboardActive) {
             toggle_play_pause();
             FireHaptic(state, activeHapticPath, 0.35f, 15000000 /* 15ms */);
-            if (vrplayer::ControlsMayShow(state.hasActiveMedia, state.browserActive, state.statsFullActive)) {
-                state.controlsIdleTime = 0.0f;
-                state.controlsAlpha = 1.0f;
-                state.controlsExplicitlyDismissed = false;
-            }
         }
 
         if (dispatchHitPanel != 0 && currTrigger && !prevTrigger) {
@@ -1179,11 +1173,6 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
         if (trigGesture.doubleClick && !keyboardActive) {
             toggle_play_pause();
             FireHaptic(state, activeHapticPath, 0.45f, 20000000 /* 20ms */);
-            if (vrplayer::ControlsMayShow(state.hasActiveMedia, state.browserActive, state.statsFullActive)) {
-                state.controlsIdleTime = 0.0f;
-                state.controlsAlpha = 1.0f;
-                state.controlsExplicitlyDismissed = false;
-            }
         } else if (trigGesture.singleClick && !keyboardActive) {
             const bool controlsVis = (state.controlsAlpha > 0.05f) || (state.controlsIdleTime < kUiAutoHideSeconds);
             if (state.hasActiveMedia) {
@@ -1636,9 +1625,6 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
         const float activeStickY = useLeft ? leftStick.currentState.y : rightStick.currentState.y;
         float sx = (fabsf(activeStickX) < kDeadzone) ? 0.0f : activeStickX;
         float sy = (fabsf(activeStickY) < kDeadzone) ? 0.0f : activeStickY;
-        if (sx != 0.0f || sy != 0.0f) {
-            state.controlsExplicitlyDismissed = false;
-        }
         bool leftGripHeld = squeezeStateL.currentState > 0.5f;
         bool rightGripHeld = squeezeStateR.currentState > 0.5f;
         bool gripHeld = leftGripHeld || rightGripHeld;
@@ -1897,23 +1883,27 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
         const vrplayer::ThumbstickActionResult stickRes =
             vrplayer::ResolveThumbstickActions(stickIn, state.thumbstickActions, dt);
 
-        if (stickRes.anyStickActive) {
-            state.controlsExplicitlyDismissed = false;
-            if (stickRes.seekDeltaSeconds != 0.0f || stickRes.trackSkipDelta != 0 || stickRes.volumeDelta != 0.0f) {
-                if (vrplayer::ControlsMayShow(state.hasActiveMedia, state.browserActive, state.statsFullActive)) {
-                    state.controlsIdleTime = 0.0f;
-                    state.controlsAlpha = 1.0f;
-                }
-            }
-        }
-
         if (stickRes.seekDeltaSeconds != 0.0f && state.lastKnownProgressTotal > 0.0f) {
             float target = std::clamp(
                 state.lastKnownProgressCurrent + stickRes.seekDeltaSeconds,
                 0.0f,
                 state.lastKnownProgressTotal);
             seek_video_playback(target);
+            // Explicitly hide and suppress the player controls bar during thumbstick seek.
+            state.controlsExplicitlyDismissed = true;
+            state.dismissRayDir = state.lastRayDir;
+            state.controlsIdleTime = kUiAutoHideSeconds;
+            state.controlsAlpha = 0.0f;
             FireHaptic(state, activeHapticPath, 0.3f, 15000000 /* 15ms */);
+        } else if (stickRes.anyStickActive &&
+                   stickRes.trackSkipDelta == 0 &&
+                   stickRes.volumeDelta == 0.0f &&
+                   state.controlsExplicitlyDismissed) {
+            // Keep the controls bar suppressed while holding the thumbstick (e.g. continuous seeking or zooming)
+            // even if the controller angle drifts slightly.
+            state.dismissRayDir = state.lastRayDir;
+            state.controlsIdleTime = kUiAutoHideSeconds;
+            state.controlsAlpha = 0.0f;
         }
 
         if (stickRes.trackSkipDelta != 0) {
