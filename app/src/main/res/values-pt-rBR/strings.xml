@@ -971,6 +971,7 @@
 
     <!-- Modal de Ajuste de Cor e Imagem (estilo 4XVR) -->
     <string name="player_btn_color">Cor e Imagem</string>
+    <string name="player_btn_random">Aleatório</string>
     <string name="color_modal_title">Cor e Imagem</string>
     <string name="color_modal_reset">Redefinir</string>
     <string name="color_label_brightness">Brilho</string>

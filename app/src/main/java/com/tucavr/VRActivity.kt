@@ -1986,6 +1986,27 @@ class VRActivity : NativeActivity() {
 
     private var folderSkipActions: List<() -> Unit> = emptyList()
     private var folderSkipIndex: Int = -1
+    private val randomSkipDeck = com.tucavr.playlist.RandomSkipDeck()
+    var isRandomSkipEnabled: Boolean = false
+        private set
+
+    fun toggleRandomSkip(): Boolean {
+        isRandomSkipEnabled = !isRandomSkipEnabled
+        if (isRandomSkipEnabled && folderSkipActions.size > 1 && folderSkipIndex in folderSkipActions.indices) {
+            randomSkipDeck.reset(folderSkipActions.size, folderSkipIndex)
+        }
+        if (playlistQueueManager.currentPlaylist != null) {
+            playlistQueueManager.setPlaybackMode(
+                if (isRandomSkipEnabled) {
+                    com.tucavr.playlist.PlaybackMode.SHUFFLE
+                } else {
+                    com.tucavr.playlist.PlaybackMode.NORMAL
+                },
+            )
+        }
+        controlsPresentation?.syncRandomSkipState(isRandomSkipEnabled)
+        return isRandomSkipEnabled
+    }
 
     fun setFolderSkipQueue(
         playActions: List<() -> Unit>,
@@ -1993,6 +2014,20 @@ class VRActivity : NativeActivity() {
     ) {
         folderSkipActions = playActions
         folderSkipIndex = currentIndex
+        randomSkipDeck.reset(playActions.size, currentIndex)
+    }
+
+    private fun resolveNextSkipIndex(
+        currentIndex: Int,
+        totalCount: Int,
+        delta: Int,
+    ): Int {
+        if (totalCount <= 1) return 0
+        return if (isRandomSkipEnabled) {
+            randomSkipDeck.nextIndex(currentIndex, totalCount)
+        } else {
+            (currentIndex + delta).mod(totalCount)
+        }
     }
 
     fun skipTrack(delta: Int) {
@@ -2012,7 +2047,7 @@ class VRActivity : NativeActivity() {
             return
         }
         if (folderSkipActions.size > 1 && folderSkipIndex in folderSkipActions.indices) {
-            val nextIdx = (folderSkipIndex + delta).mod(folderSkipActions.size)
+            val nextIdx = resolveNextSkipIndex(folderSkipIndex, folderSkipActions.size, delta)
             folderSkipIndex = nextIdx
             folderSkipActions[nextIdx].invoke()
             return
@@ -2033,7 +2068,7 @@ class VRActivity : NativeActivity() {
             if (siblings.size <= 1) return
             val idx = siblings.indexOfFirst { it.absolutePath == currentFile.absolutePath }
             if (idx < 0) return
-            val nextIdx = (idx + delta).mod(siblings.size)
+            val nextIdx = resolveNextSkipIndex(idx, siblings.size, delta)
             val target = siblings[nextIdx]
             playFile(target.absolutePath, target.length(), null)
             return
@@ -2079,7 +2114,7 @@ class VRActivity : NativeActivity() {
                 if (videos.size <= 1) return@Thread
                 val idx = videos.indexOfFirst { it.first.trimStart('/') == normalizedPath }
                 if (idx < 0) return@Thread
-                val nextIdx = (idx + delta).mod(videos.size)
+                val nextIdx = resolveNextSkipIndex(idx, videos.size, delta)
                 runOnUiThread {
                     val actions: List<() -> Unit> =
                         videos.map { (vPath, vSize) ->

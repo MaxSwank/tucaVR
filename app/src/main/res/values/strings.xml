@@ -983,6 +983,7 @@
 
     <!-- Color & Picture Adjustments Modal (4XVR-style) -->
     <string name="player_btn_color">Color &amp; Picture</string>
+    <string name="player_btn_random">Random</string>
     <string name="color_modal_title">Color &amp; Picture</string>
     <string name="color_modal_reset">Reset</string>
     <string name="color_label_brightness">Brightness</string>

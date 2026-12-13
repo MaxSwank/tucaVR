@@ -85,6 +85,7 @@ class VRControlsPresentation(
     private lateinit var btnDebugStats: VoidIconButton
     private lateinit var btnPrevious: VoidIconButton
     private lateinit var btnNext: VoidIconButton
+    private lateinit var btnRandom: VoidIconButton
     private lateinit var btnQueue: VoidIconButton
 
     private var hudReceiver: android.content.BroadcastReceiver? = null
@@ -235,6 +236,14 @@ class VRControlsPresentation(
         }
         if (::btnVolume.isInitialized) {
             btnVolume.style = if (activeType == ControlsMenuType.VOLUME) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY
+        }
+    }
+
+    fun syncRandomSkipState(enabled: Boolean) {
+        activity.runOnUiThread {
+            if (::btnRandom.isInitialized) {
+                btnRandom.style = if (enabled) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY
+            }
         }
     }
 
@@ -1426,6 +1435,28 @@ class VRControlsPresentation(
                 setOnClickListener { activity.skipTrack(1) }
             }
         centerGroup.addView(btnNext)
+
+        btnRandom =
+            VoidIconButton(
+                uiContext,
+                R.drawable.icon_shuffle,
+                if (activity.isRandomSkipEnabled) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY,
+                isCircular = true,
+                isTransparent = true,
+            ).apply {
+                minimumWidth = secondaryIconPx
+                minimumHeight = secondaryIconPx
+                layoutParams =
+                    LinearLayout.LayoutParams(secondaryIconPx, secondaryIconPx).apply {
+                        leftMargin = VoidTheme.dpToPx(uiContext, 10f)
+                    }
+                contentDescription = uiContext.getString(R.string.player_btn_random)
+                setOnClickListener {
+                    val enabled = activity.toggleRandomSkip()
+                    style = if (enabled) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY
+                }
+            }
+        centerGroup.addView(btnRandom)
 
         controlsRow.addView(centerGroup)
 
