@@ -989,5 +989,5 @@
     <string name="color_label_contrast">Contrast</string>
     <string name="color_label_saturation">Saturation</string>
     <string name="color_label_shadows">Shadows</string>
-    <string name="color_label_wheel">Color Wheel</string>
+    <string name="color_label_wheel">White Balance</string>
 </resources>

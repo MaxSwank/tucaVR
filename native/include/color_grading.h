@@ -368,11 +368,11 @@ inline ColorRgb ApplyColorAdjustments(ColorRgb c, const ColorAdjustParams &p) {
     g = luma + (g - luma) * saturation;
     b = luma + (b - luma) * saturation;
 
-    // 4. Color wheel white-balance / tint shift
+    // 5. Subtle 4XVR-style white-balance color picker shift (gentle pastel tint around neutral white)
     if (tintStrength > 1e-4f) {
         const ColorRgb wheel = HsvHueToRgb(p.colorTintHue);
         const float avg = std::max((wheel.r + wheel.g + wheel.b) / 3.0f, 1e-4f);
-        const float mixAmt = tintStrength * 0.45f;
+        const float mixAmt = tintStrength * 0.14f;
         const float gainR = 1.0f + ((wheel.r / avg) - 1.0f) * mixAmt;
         const float gainG = 1.0f + ((wheel.g / avg) - 1.0f) * mixAmt;
         const float gainB = 1.0f + ((wheel.b / avg) - 1.0f) * mixAmt;

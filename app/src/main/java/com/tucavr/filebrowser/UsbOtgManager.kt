@@ -384,11 +384,10 @@ object UsbOtgManager {
             val id = otgIdFor(targetDevice)
             if (mountedOtg.containsKey(id)) return true
             JavaFsBridge.ensureRegistered()
+            BotUsbCommunicationRegistry.ensureRegistered()
 
             var lastError: Exception? = null
             for (attempt in 1..2) {
-                resetToBulkOnlyTransport(context, targetDevice)
-
                 val otgDevices = runCatching { UsbMassStorageDevice.getMassStorageDevices(context) }.getOrNull().orEmpty()
                 val msd = otgDevices.firstOrNull { otgIdFor(it.usbDevice) == id } ?: return false
                 try {

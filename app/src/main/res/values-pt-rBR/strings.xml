@@ -977,5 +977,5 @@
     <string name="color_label_contrast">Contraste</string>
     <string name="color_label_saturation">Saturação</string>
     <string name="color_label_shadows">Sombras</string>
-    <string name="color_label_wheel">Roda de Cores</string>
+    <string name="color_label_wheel">Balanço de Branco</string>
 </resources>
