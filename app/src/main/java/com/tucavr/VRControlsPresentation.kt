@@ -259,6 +259,7 @@ class VRControlsPresentation(
             },
             onModeSelected = { mode ->
                 activity.nativeSetScreenMode(mode)
+                activity.onVideoScreenFormatChanged(mode)
                 currentSource?.let { src ->
                     activity.format3dStore.set(src.historyKey(), mode)
                 }
@@ -267,6 +268,7 @@ class VRControlsPresentation(
             },
             onUseAutoDetection = {
                 activity.nativeSetScreenModeOverride(-1)
+                activity.onVideoScreenFormatChanged(null)
                 currentSource?.let { src ->
                     activity.format3dStore.clear(src.historyKey())
                 }
@@ -397,6 +399,7 @@ class VRControlsPresentation(
             onSpeedSelected = { speed ->
                 currentSpeed = speed
                 activity.nativeSetSpeed(speed)
+                activity.onVideoPlaybackSpeedChanged(speed)
                 updateSpeedButtonLabel(speed)
             },
             onDismiss = { dismissOpenPopup() },
@@ -442,6 +445,11 @@ class VRControlsPresentation(
             return true
         }
         return false
+    }
+
+    fun syncPlaybackSpeed(speed: Float) {
+        currentSpeed = speed
+        updateSpeedButtonLabel(speed)
     }
 
     private fun updateSpeedButtonLabel(speed: Float) {

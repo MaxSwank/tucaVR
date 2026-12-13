@@ -1547,6 +1547,7 @@ class VRActivity : NativeActivity() {
                 // uma corrida de dados sem precisar de sincronizacao extra.
                 activity.historyTracker.onProgress(currentSec, totalSec)
                 activity.playlistQueueManager.onPlaybackProgress(currentSec, totalSec)
+                activity.onVideoProfileProgress(currentSec, totalSec)
             }
         }
 
@@ -1758,8 +1759,16 @@ class VRActivity : NativeActivity() {
     // seek atrasado disparava contra a sessao NOVA (ja de outro video).
 
     private fun applyFormat3dOverride(source: PlaybackSource) {
-        val cached = format3dStore.get(source.historyKey())
-        nativeSetScreenModeOverride(cached ?: -1)
+        val profileFormat = activeVideoScreenFormat
+        if (profileFormat != null) {
+            nativeSetScreenModeOverride(profileFormat)
+            nativeSetScreenMode(profileFormat)
+        } else {
+            val cached = format3dStore.get(source.historyKey())
+            nativeSetScreenModeOverride(cached ?: -1)
+        }
+        nativeSetSpeed(activeVideoPlaybackSpeed)
+        controlsPresentation?.syncPlaybackSpeed(activeVideoPlaybackSpeed)
         val fov = fisheyeFovStore.get(source.historyKey())
         nativeSetFisheyeFov(fov)
         applyPassthroughMaskForSource(source)
@@ -1811,6 +1820,89 @@ class VRActivity : NativeActivity() {
             is PlaybackSource.Webdav -> src.path.substringAfterLast("/")
         }
 
+    private val videoProfileStore by lazy { com.tucavr.history.VideoProfileStore(this) }
+    private var activeVideoProfileKey: String? = null
+    private var activeVideoProfileTitle: String = ""
+    private var activeVideoScreenFormat: Int? = null
+    private var activeVideoPlaybackSpeed: Float = 1.0f
+    private var lastProfileSaveAtMs: Long = 0L
+
+    fun onVideoScreenFormatChanged(screenFormat: Int?) {
+        activeVideoScreenFormat = screenFormat?.takeIf { it >= 0 }
+        val key = activeVideoProfileKey ?: return
+        videoProfileStore.updateScreenFormat(key, activeVideoProfileTitle, activeVideoScreenFormat)
+    }
+
+    fun onVideoPlaybackSpeedChanged(speed: Float) {
+        activeVideoPlaybackSpeed = if (speed.isFinite() && speed in 0.25f..4.0f) speed else 1.0f
+        val key = activeVideoProfileKey ?: return
+        videoProfileStore.updatePlaybackSpeed(key, activeVideoProfileTitle, activeVideoPlaybackSpeed)
+    }
+
+    private fun onVideoProfileProgress(
+        currentSec: Float,
+        totalSec: Float,
+    ) {
+        val key = activeVideoProfileKey ?: return
+        if (currentSec <= 0.5f) return
+        val now = System.currentTimeMillis()
+        if (now - lastProfileSaveAtMs >= 3_000L) {
+            lastProfileSaveAtMs = now
+            videoProfileStore.save(
+                videoKey = key,
+                title = activeVideoProfileTitle,
+                lastPlayedMs = (currentSec * 1000f).toLong(),
+                durationMs = (totalSec * 1000f).toLong(),
+                screenFormat = activeVideoScreenFormat,
+                playbackSpeed = activeVideoPlaybackSpeed,
+                updatedAtMs = now,
+            )
+        }
+    }
+
+    private fun flushActiveVideoProfile() {
+        val key = activeVideoProfileKey ?: return
+        if (lastMediaProgressCurrent <= 0.5f) return
+        val now = System.currentTimeMillis()
+        lastProfileSaveAtMs = now
+        videoProfileStore.save(
+            videoKey = key,
+            title = activeVideoProfileTitle,
+            lastPlayedMs = (lastMediaProgressCurrent * 1000f).toLong(),
+            durationMs = (lastMediaProgressTotal * 1000f).toLong(),
+            screenFormat = activeVideoScreenFormat,
+            playbackSpeed = activeVideoPlaybackSpeed,
+            updatedAtMs = now,
+        )
+    }
+
+    private fun prepareVideoProfileForPlayback(
+        videoKey: String,
+        title: String,
+        explicitResumeAtMs: Long?,
+    ): Long {
+        flushActiveVideoProfile()
+        val existingProfile = videoProfileStore.load(videoKey)
+        val resolvedResumeMs =
+            if (explicitResumeAtMs != null && explicitResumeAtMs > 0L) {
+                explicitResumeAtMs
+            } else {
+                videoProfileStore.resolveResumeMs(videoKey) ?: 0L
+            }
+        activeVideoProfileKey = videoKey
+        activeVideoProfileTitle = title
+        activeVideoScreenFormat = existingProfile?.screenFormat
+        activeVideoPlaybackSpeed = existingProfile?.playbackSpeed ?: 1.0f
+        lastMediaProgressCurrent = resolvedResumeMs / 1000f
+        lastMediaProgressTotal = 0f
+        lastProfileSaveAtMs = System.currentTimeMillis()
+        android.util.Log.i(
+            "VRActivity",
+            "VideoProfile load key='$videoKey' resumeMs=$resolvedResumeMs format=$activeVideoScreenFormat speed=$activeVideoPlaybackSpeed",
+        )
+        return resolvedResumeMs
+    }
+
     private var folderSkipActions: List<() -> Unit> = emptyList()
     private var folderSkipIndex: Int = -1
 
@@ -1824,6 +1916,7 @@ class VRActivity : NativeActivity() {
 
     fun skipTrack(delta: Int) {
         if (delta == 0) return
+        flushActiveVideoProfile()
         android.util.Log.i(
             "VRActivity",
             "skipTrack(delta=$delta) playlist=${playlistQueueManager.currentPlaylist != null} " +
@@ -1924,13 +2017,15 @@ class VRActivity : NativeActivity() {
         resumeAtMs: Long? = null,
     ) {
         val resolvedSize = if (sizeBytes > 0L) sizeBytes else runCatching { File(filePath).length() }.getOrDefault(0L)
+        val title = File(filePath).name
+        val effectiveResumeMs = prepareVideoProfileForPlayback(filePath, title, resumeAtMs)
         val source = PlaybackSource.LocalFile(filePath, resolvedSize)
         updateCurrentPlaybackSource(source)
         startSession(source)
-        historyTracker.startTracking(source, title = File(filePath).name)
+        historyTracker.startTracking(source, title = title)
         controlsPresentation?.updateTitle(currentPlaybackSource?.let { resolveSourceTitle(it) } ?: "Desconhecido")
         applyFormat3dOverride(source)
-        nativePlayVideo(filePath, (resumeAtMs ?: 0L) / 1000f)
+        nativePlayVideo(filePath, effectiveResumeMs / 1000f)
         requestUiPanelHidden()
     }
 
@@ -1939,14 +2034,19 @@ class VRActivity : NativeActivity() {
     fun playUrl(
         url: String,
         resumeAtMs: Long? = null,
+        profileKey: String? = null,
+        title: String? = null,
     ) {
+        val resolvedKey = profileKey?.takeIf { it.isNotBlank() } ?: url
+        val resolvedTitle = title?.takeIf { it.isNotBlank() } ?: url.substringAfterLast('/')
+        val effectiveResumeMs = prepareVideoProfileForPlayback(resolvedKey, resolvedTitle, resumeAtMs)
         val source = PlaybackSource.Http(url)
         updateCurrentPlaybackSource(source)
         startSession(source)
-        historyTracker.startTracking(source, title = url)
-        controlsPresentation?.updateTitle(currentPlaybackSource?.let { resolveSourceTitle(it) } ?: "Desconhecido")
+        historyTracker.startTracking(source, title = resolvedTitle)
+        controlsPresentation?.updateTitle(resolvedTitle)
         applyFormat3dOverride(source)
-        nativePlayVideo(url, (resumeAtMs ?: 0L) / 1000f)
+        nativePlayVideo(url, effectiveResumeMs / 1000f)
         requestUiPanelHidden()
     }
 
@@ -1959,10 +2059,13 @@ class VRActivity : NativeActivity() {
         sizeBytes: Long = 0L,
         resumeAtMs: Long? = null,
     ) {
+        val title = path.substringAfterLast('/')
+        val profileKey = "smb://${server.host}:${server.port}/${server.share}/${path.trimStart('/')}"
+        val effectiveResumeMs = prepareVideoProfileForPlayback(profileKey, title, resumeAtMs)
         val source = PlaybackSource.Smb(server, path, sizeBytes)
         updateCurrentPlaybackSource(source)
         startSession(source)
-        historyTracker.startTracking(source, title = path.substringAfterLast('/'))
+        historyTracker.startTracking(source, title = title)
         controlsPresentation?.updateTitle(currentPlaybackSource?.let { resolveSourceTitle(it) } ?: "Desconhecido")
         applyFormat3dOverride(source)
         nativePlaySmb(
@@ -1973,7 +2076,7 @@ class VRActivity : NativeActivity() {
             server.username,
             server.password,
             server.domain,
-            (resumeAtMs ?: 0L) / 1000f,
+            effectiveResumeMs / 1000f,
         )
         requestUiPanelHidden()
     }
@@ -1986,13 +2089,16 @@ class VRActivity : NativeActivity() {
         sizeBytes: Long = 0L,
         resumeAtMs: Long? = null,
     ) {
+        val title = path.substringAfterLast('/')
+        val profileKey = "ftp://${server.host}:${server.port}/${path.trimStart('/')}"
+        val effectiveResumeMs = prepareVideoProfileForPlayback(profileKey, title, resumeAtMs)
         val source = PlaybackSource.Ftp(server, path, sizeBytes)
         updateCurrentPlaybackSource(source)
         startSession(source)
-        historyTracker.startTracking(source, title = path.substringAfterLast('/'))
+        historyTracker.startTracking(source, title = title)
         controlsPresentation?.updateTitle(currentPlaybackSource?.let { resolveSourceTitle(it) } ?: "Desconhecido")
         applyFormat3dOverride(source)
-        nativePlayFtp(server.host, server.port, path, server.username, server.password, (resumeAtMs ?: 0L) / 1000f)
+        nativePlayFtp(server.host, server.port, path, server.username, server.password, effectiveResumeMs / 1000f)
         requestUiPanelHidden()
     }
 
@@ -2004,10 +2110,13 @@ class VRActivity : NativeActivity() {
         sizeBytes: Long = 0L,
         resumeAtMs: Long? = null,
     ) {
+        val title = path.substringAfterLast('/')
+        val profileKey = "sftp://${server.host}:${server.port}/${path.trimStart('/')}"
+        val effectiveResumeMs = prepareVideoProfileForPlayback(profileKey, title, resumeAtMs)
         val source = PlaybackSource.Sftp(server, path, sizeBytes)
         updateCurrentPlaybackSource(source)
         startSession(source)
-        historyTracker.startTracking(source, title = path.substringAfterLast('/'))
+        historyTracker.startTracking(source, title = title)
         controlsPresentation?.updateTitle(currentPlaybackSource?.let { resolveSourceTitle(it) } ?: "Desconhecido")
         applyFormat3dOverride(source)
         nativePlaySftp(
@@ -2018,7 +2127,7 @@ class VRActivity : NativeActivity() {
             server.password,
             server.privateKey ?: "",
             server.hostKeyFingerprint ?: "",
-            (resumeAtMs ?: 0L) / 1000f,
+            effectiveResumeMs / 1000f,
         )
         requestUiPanelHidden()
     }
@@ -2030,13 +2139,16 @@ class VRActivity : NativeActivity() {
         sizeBytes: Long = 0L,
         resumeAtMs: Long? = null,
     ) {
+        val title = path.substringAfterLast('/')
+        val profileKey = "nfs://${server.host}:${server.port}/${server.path.trim('/')}/${path.trimStart('/')}"
+        val effectiveResumeMs = prepareVideoProfileForPlayback(profileKey, title, resumeAtMs)
         val source = PlaybackSource.Nfs(server, path, sizeBytes)
         updateCurrentPlaybackSource(source)
         startSession(source)
-        historyTracker.startTracking(source, title = path.substringAfterLast('/'))
+        historyTracker.startTracking(source, title = title)
         controlsPresentation?.updateTitle(currentPlaybackSource?.let { resolveSourceTitle(it) } ?: "Desconhecido")
         applyFormat3dOverride(source)
-        nativePlayNfs(server.host, server.port, server.path, path, 3, (resumeAtMs ?: 0L) / 1000f)
+        nativePlayNfs(server.host, server.port, server.path, path, 3, effectiveResumeMs / 1000f)
         requestUiPanelHidden()
     }
 
@@ -2048,13 +2160,15 @@ class VRActivity : NativeActivity() {
         sizeBytes: Long = 0L,
         resumeAtMs: Long? = null,
     ) {
+        val profileKey = "dlna://${server.id}/$title"
+        val effectiveResumeMs = prepareVideoProfileForPlayback(profileKey, title, resumeAtMs)
         val source = PlaybackSource.Dlna(server, title, url, sizeBytes)
         updateCurrentPlaybackSource(source)
         startSession(source)
         historyTracker.startTracking(source, title = title)
         controlsPresentation?.updateTitle(currentPlaybackSource?.let { resolveSourceTitle(it) } ?: "Desconhecido")
         applyFormat3dOverride(source)
-        nativePlayVideo(url, (resumeAtMs ?: 0L) / 1000f)
+        nativePlayVideo(url, effectiveResumeMs / 1000f)
         requestUiPanelHidden()
     }
 
@@ -2065,10 +2179,13 @@ class VRActivity : NativeActivity() {
         sizeBytes: Long = 0L,
         resumeAtMs: Long? = null,
     ) {
+        val title = path.substringAfterLast('/')
+        val profileKey = "webdav://${server.host}:${server.port}/${path.trimStart('/')}"
+        val effectiveResumeMs = prepareVideoProfileForPlayback(profileKey, title, resumeAtMs)
         val source = PlaybackSource.Webdav(server, path, sizeBytes)
         updateCurrentPlaybackSource(source)
         startSession(source)
-        historyTracker.startTracking(source, title = path.substringAfterLast('/'))
+        historyTracker.startTracking(source, title = title)
         controlsPresentation?.updateTitle(currentPlaybackSource?.let { resolveSourceTitle(it) } ?: "Desconhecido")
         applyFormat3dOverride(source)
 
@@ -2094,7 +2211,7 @@ class VRActivity : NativeActivity() {
             password,
             useHttps,
             acceptInvalidCerts,
-            (resumeAtMs ?: 0L) / 1000f,
+            effectiveResumeMs / 1000f,
         )
         requestUiPanelHidden()
     }

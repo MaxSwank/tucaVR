@@ -394,7 +394,7 @@ class LocalFilesScreen(
                         if (UsbOtgManager.isUsbPath(videoEntry.path)) {
                             scope.launch {
                                 val streamUrl = UsbOtgManager.openStreamUrl(context, videoEntry.path) ?: return@launch
-                                activity.playUrl(streamUrl)
+                                activity.playUrl(streamUrl, profileKey = videoEntry.path, title = videoEntry.name)
                                 activity.requestUiPanelHidden()
                             }
                         } else {
@@ -412,7 +412,7 @@ class LocalFilesScreen(
         if (UsbOtgManager.isUsbPath(entry.path)) {
             scope.launch {
                 val streamUrl = UsbOtgManager.openStreamUrl(context, entry.path) ?: return@launch
-                activity.playUrl(streamUrl)
+                activity.playUrl(streamUrl, profileKey = entry.path, title = entry.name)
                 activity.requestUiPanelHidden()
             }
             return
