@@ -1824,6 +1824,11 @@ class VRActivity : NativeActivity() {
 
     fun skipTrack(delta: Int) {
         if (delta == 0) return
+        android.util.Log.i(
+            "VRActivity",
+            "skipTrack(delta=$delta) playlist=${playlistQueueManager.currentPlaylist != null} " +
+                "folderQueueSize=${folderSkipActions.size} idx=$folderSkipIndex",
+        )
         if (playlistQueueManager.currentPlaylist != null) {
             if (delta > 0) {
                 playlistQueueManager.playNext()
@@ -1838,20 +1843,79 @@ class VRActivity : NativeActivity() {
             folderSkipActions[nextIdx].invoke()
             return
         }
-        val localSrc = currentPlaybackSource as? PlaybackSource.LocalFile ?: return
-        val currentFile = File(localSrc.path)
-        val siblings =
-            currentFile.parentFile
-                ?.listFiles()
-                ?.filter { !it.isDirectory && com.tucavr.filebrowser.mediaTypeForExtension(it.extension) == com.tucavr.filebrowser.MediaType.VIDEO }
-                ?.sortedBy { it.name.lowercase() }
-                .orEmpty()
-        if (siblings.size <= 1) return
-        val idx = siblings.indexOfFirst { it.absolutePath == currentFile.absolutePath }
-        if (idx < 0) return
-        val nextIdx = (idx + delta).mod(siblings.size)
-        val target = siblings[nextIdx]
-        playFile(target.absolutePath, target.length(), null)
+        val localSrc = currentPlaybackSource as? PlaybackSource.LocalFile
+        if (localSrc != null) {
+            val currentFile = File(localSrc.path)
+            val siblings =
+                currentFile.parentFile
+                    ?.listFiles()
+                    ?.filter {
+                        !it.isDirectory &&
+                            com.tucavr.filebrowser.mediaTypeForExtension(it.extension) ==
+                            com.tucavr.filebrowser.MediaType.VIDEO
+                    }
+                    ?.sortedBy { it.name.lowercase() }
+                    .orEmpty()
+            if (siblings.size <= 1) return
+            val idx = siblings.indexOfFirst { it.absolutePath == currentFile.absolutePath }
+            if (idx < 0) return
+            val nextIdx = (idx + delta).mod(siblings.size)
+            val target = siblings[nextIdx]
+            playFile(target.absolutePath, target.length(), null)
+            return
+        }
+
+        val smbSrc = currentPlaybackSource as? PlaybackSource.Smb
+        if (smbSrc != null) {
+            val normalizedPath = smbSrc.path.trimStart('/')
+            val parentDir = normalizedPath.substringBeforeLast('/', "")
+            val server = smbSrc.server
+            Thread {
+                val raw =
+                    runCatching {
+                        nativeSmbListDirectory(
+                            server.host,
+                            server.port,
+                            server.username,
+                            server.password,
+                            server.domain,
+                            server.share,
+                            parentDir,
+                        )
+                    }.getOrNull() ?: return@Thread
+                if (raw.startsWith("ERROR:")) return@Thread
+                val videos =
+                    raw
+                        .split("\n")
+                        .filter { it.isNotBlank() }
+                        .mapNotNull { line ->
+                            val parts = line.split("\t")
+                            val name = parts.getOrNull(0) ?: return@mapNotNull null
+                            val isDir = parts.getOrNull(1) == "1"
+                            if (isDir) return@mapNotNull null
+                            val ext = name.substringAfterLast('.', "")
+                            if (com.tucavr.filebrowser.mediaTypeForExtension(ext) != com.tucavr.filebrowser.MediaType.VIDEO) {
+                                return@mapNotNull null
+                            }
+                            val size = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+                            val childPath = if (parentDir.isEmpty()) name else "$parentDir/$name"
+                            childPath to size
+                        }
+                        .sortedBy { it.first.lowercase() }
+                if (videos.size <= 1) return@Thread
+                val idx = videos.indexOfFirst { it.first.trimStart('/') == normalizedPath }
+                if (idx < 0) return@Thread
+                val nextIdx = (idx + delta).mod(videos.size)
+                runOnUiThread {
+                    val actions: List<() -> Unit> =
+                        videos.map { (vPath, vSize) ->
+                            { playSmb(server, vPath, vSize, null) }
+                        }
+                    setFolderSkipQueue(actions, nextIdx)
+                    actions[nextIdx].invoke()
+                }
+            }.start()
+        }
     }
 
     fun playFile(

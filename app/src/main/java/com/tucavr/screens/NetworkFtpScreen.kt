@@ -391,6 +391,19 @@ class NetworkFtpScreen(
                     renderFiles(server)
                 },
                 onVideoClick = { entry ->
+                    val videos =
+                        sortMediaEntries(
+                            cachedRawEntries.filter { it.type == com.tucavr.filebrowser.MediaType.VIDEO },
+                            currentConfig.sortBy,
+                            currentConfig.ascending,
+                        )
+                    val idx = videos.indexOfFirst { it.path == entry.path }
+                    if (videos.size > 1 && idx >= 0) {
+                        activity.setFolderSkipQueue(
+                            videos.map { v -> { onPlay(PlaybackSource.Ftp(server, v.path, v.sizeBytes)) } },
+                            idx,
+                        )
+                    }
                     onPlay(PlaybackSource.Ftp(server, entry.path, entry.sizeBytes))
                 },
                 onFileSelected = { entry ->
@@ -399,6 +412,19 @@ class NetworkFtpScreen(
                         entry = entry,
                         source = source,
                         onPlay = { resumeAtMs ->
+                            val videos =
+                                sortMediaEntries(
+                                    cachedRawEntries.filter { it.type == com.tucavr.filebrowser.MediaType.VIDEO },
+                                    currentConfig.sortBy,
+                                    currentConfig.ascending,
+                                )
+                            val idx = videos.indexOfFirst { it.path == entry.path }
+                            if (videos.size > 1 && idx >= 0) {
+                                activity.setFolderSkipQueue(
+                                    videos.map { v -> { onPlay(PlaybackSource.Ftp(server, v.path, v.sizeBytes)) } },
+                                    idx,
+                                )
+                            }
                             activity.playFtp(server, entry.path, entry.sizeBytes, resumeAtMs)
                             activity.requestUiPanelHidden()
                         },

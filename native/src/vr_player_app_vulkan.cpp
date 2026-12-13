@@ -1509,7 +1509,7 @@ struct AppState {
     // calibrada de cabeça do usuário no espaço Stage do OpenXR.
     float videoSphereYawOffset = 0.0f;
     float videoSpherePitchOffset = 0.0f;
-    float videoSphereZoom = 1.0f;
+    float videoSphereZoom = vrplayer::kDefaultSphereZoom;
     XrVector3f prevDragRayDir = {0.0f, 0.0f, -1.0f};
     XrVector3f sceneTranslationOffset = {0.0f, 0.0f, 0.0f};
     bool needsOsRecenter = false;
@@ -10163,6 +10163,9 @@ void UpdateVideoFrame(AppState& state) {
         state.videoStallLogged = false;
         state.videoGapHistoryCount = 0;
         state.videoFps = 0.0f;
+        state.videoSphereYawOffset = 0.0f;
+        state.videoSpherePitchOffset = 0.0f;
+        state.videoSphereZoom = vrplayer::kDefaultSphereZoom;
         state.videoJitterMs = 0.0f;
         state.controlsAlpha = 0.0f;
         state.controlsIdleTime = kUiAutoHideSeconds;
@@ -10882,7 +10885,7 @@ void RenderFrame(AppState& state) {
                 // o horizonte nivelado e prevenir enjoo de movimento (simulator sickness) em VR.
                 state.videoSphereYawOffset = -initYaw;
                 state.videoSpherePitchOffset = 0.0f;
-                state.videoSphereZoom = 1.0f;
+                state.videoSphereZoom = vrplayer::kDefaultSphereZoom;
                 LOGI("Video: Applied initial sphere orientation from metadata (yaw=%.2f rad / %.1f deg)",
                      initYaw, initYaw * 180.0f / 3.14159265f);
             }

@@ -18,6 +18,7 @@ constexpr float kTrackSkipRepeatSeconds = 0.65f;
 constexpr float kZoomSpeedMetersPerSec = 1.6f;
 constexpr float kSphereZoomSpeedPerSec = 0.9f;
 constexpr float kMinSphereZoom = 0.6f;
+constexpr float kDefaultSphereZoom = kMinSphereZoom;
 constexpr float kMaxSphereZoom = 2.5f;
 constexpr float kMaxSpherePitchRad = 1.22173048f; // 70 degrees
 constexpr float kVolumeSpeedPerSec = 0.6f;

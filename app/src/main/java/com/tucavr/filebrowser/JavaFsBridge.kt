@@ -65,12 +65,14 @@ private class JavaFsFileSystemCreator : FileSystemCreator {
             try {
                 if (fsType.supports(null, firstSector, device.fsApi)) {
                     val jnodeFs = fsType.create(device, true)
+                    Log.i(TAG, "Matched USB filesystem: ${fsType.name} (label='${runCatching { jnodeFs.volumeName }.getOrDefault("")}')")
                     return JavaFsWrapper(jnodeFs, blockDevice.blockSize)
                 }
             } catch (e: Exception) {
-                Log.d(TAG, "Filesystem ${fsType.name} did not match: ${e.message}")
+                Log.w(TAG, "Filesystem ${fsType.name} failed: ${e.message}", e)
             }
         }
+        Log.w(TAG, "No JavaFS filesystem matched partition (first 16 bytes: ${firstSector.take(16).joinToString(" ") { "%02X".format(it) }})")
         return null
     }
 }
@@ -102,25 +104,10 @@ private class UsbFsBlockDeviceApi(
         dest: ByteBuffer,
     ) {
         synchronized(lock) {
-            val blockSize = driver.blockSize
-            val length = dest.remaining()
-            if (length <= 0) return
-
-            val startBlock = devOffset / blockSize
-            val offsetInFirstBlock = (devOffset % blockSize).toInt()
-            val totalAlignedBytes =
-                ((offsetInFirstBlock + length + blockSize - 1) / blockSize) * blockSize
-
-            if (offsetInFirstBlock == 0 && length % blockSize == 0) {
-                driver.read(startBlock, dest)
-                return
-            }
-
-            val alignedBuf = ByteBuffer.allocate(totalAlignedBytes)
-            driver.read(startBlock, alignedBuf)
-            alignedBuf.position(offsetInFirstBlock)
-            alignedBuf.limit(offsetInFirstBlock + length)
-            dest.put(alignedBuf)
+            if (dest.remaining() <= 0) return
+            // libaums Partition extends ByteBlockDevice, which already accepts arbitrary byte
+            // offsets/lengths and handles sector alignment internally.
+            driver.read(devOffset, dest)
         }
     }
 

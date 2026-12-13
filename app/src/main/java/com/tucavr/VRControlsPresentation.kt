@@ -1279,8 +1279,8 @@ class VRControlsPresentation(
                         rightMargin = VoidTheme.dpToPx(uiContext, 8f)
                     }
                 contentDescription = uiContext.getString(R.string.player_btn_previous)
-                visibility = if (activity.playlistQueueManager.currentPlaylist != null) View.VISIBLE else View.GONE
-                setOnClickListener { activity.playlistQueueManager.playPrevious() }
+                visibility = View.GONE
+                setOnClickListener { activity.skipTrack(-1) }
             }
         centerGroup.addView(btnPrevious)
 
@@ -1295,11 +1295,8 @@ class VRControlsPresentation(
                 minimumWidth = secondaryIconPx
                 minimumHeight = secondaryIconPx
                 layoutParams = LinearLayout.LayoutParams(secondaryIconPx, secondaryIconPx)
-                contentDescription = uiContext.getString(R.string.player_btn_rewind)
-                setOnClickListener {
-                    val newTarget = kotlin.math.max(0f, lastKnownCurrentSec - 10f)
-                    activity.nativeSeekVideo(newTarget)
-                }
+                contentDescription = uiContext.getString(R.string.player_btn_previous)
+                setOnClickListener { activity.skipTrack(-1) }
             }
         centerGroup.addView(btnRewind)
 
@@ -1334,11 +1331,8 @@ class VRControlsPresentation(
                 minimumWidth = secondaryIconPx
                 minimumHeight = secondaryIconPx
                 layoutParams = LinearLayout.LayoutParams(secondaryIconPx, secondaryIconPx)
-                contentDescription = uiContext.getString(R.string.player_btn_forward)
-                setOnClickListener {
-                    val newTarget = kotlin.math.min(totalDuration, lastKnownCurrentSec + 10f)
-                    activity.nativeSeekVideo(newTarget)
-                }
+                contentDescription = uiContext.getString(R.string.player_btn_next)
+                setOnClickListener { activity.skipTrack(1) }
             }
         centerGroup.addView(btnForward)
 
@@ -1357,8 +1351,8 @@ class VRControlsPresentation(
                         leftMargin = VoidTheme.dpToPx(uiContext, 8f)
                     }
                 contentDescription = uiContext.getString(R.string.player_btn_next)
-                visibility = if (activity.playlistQueueManager.currentPlaylist != null) View.VISIBLE else View.GONE
-                setOnClickListener { activity.playlistQueueManager.playNext() }
+                visibility = View.GONE
+                setOnClickListener { activity.skipTrack(1) }
             }
         centerGroup.addView(btnNext)
 

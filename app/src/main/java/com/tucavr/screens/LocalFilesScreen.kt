@@ -276,6 +276,7 @@ class LocalFilesScreen(
                                 if (entry.type == MediaType.IMAGE) {
                                     onPlayLocalVideo(entry)
                                 } else {
+                                    registerFolderSkipQueueFor(entry)
                                     activity.playFile(entry.path, entry.sizeBytes, resumeAtMs)
                                     activity.requestUiPanelHidden()
                                 }
@@ -377,33 +378,37 @@ class LocalFilesScreen(
         renderLocalFiles()
     }
 
-    private fun handleMediaClick(entry: MediaEntry) {
-        if (entry.type == MediaType.VIDEO) {
-            val playableVideos =
-                sortMediaEntries(
-                    cachedRawEntries.filter { it.type == MediaType.VIDEO },
-                    currentConfig.sortBy,
-                    currentConfig.ascending,
-                )
-            val currentIdx = playableVideos.indexOfFirst { it.path == entry.path }
-            if (playableVideos.size > 1 && currentIdx >= 0) {
-                val actions =
-                    playableVideos.map { videoEntry ->
-                        {
-                            if (UsbOtgManager.isUsbPath(videoEntry.path)) {
-                                scope.launch {
-                                    val streamUrl = UsbOtgManager.openStreamUrl(context, videoEntry.path) ?: return@launch
-                                    activity.playUrl(streamUrl)
-                                    activity.requestUiPanelHidden()
-                                }
-                            } else {
-                                onPlayLocalVideo(videoEntry)
+    private fun registerFolderSkipQueueFor(entry: MediaEntry) {
+        if (entry.type != MediaType.VIDEO) return
+        val playableVideos =
+            sortMediaEntries(
+                cachedRawEntries.filter { it.type == MediaType.VIDEO },
+                currentConfig.sortBy,
+                currentConfig.ascending,
+            )
+        val currentIdx = playableVideos.indexOfFirst { it.path == entry.path }
+        if (playableVideos.size > 1 && currentIdx >= 0) {
+            val actions: List<() -> Unit> =
+                playableVideos.map { videoEntry ->
+                    {
+                        if (UsbOtgManager.isUsbPath(videoEntry.path)) {
+                            scope.launch {
+                                val streamUrl = UsbOtgManager.openStreamUrl(context, videoEntry.path) ?: return@launch
+                                activity.playUrl(streamUrl)
+                                activity.requestUiPanelHidden()
                             }
+                        } else {
+                            onPlayLocalVideo(videoEntry)
                         }
+                        Unit
                     }
-                activity.setFolderSkipQueue(actions, currentIdx)
-            }
+                }
+            activity.setFolderSkipQueue(actions, currentIdx)
         }
+    }
+
+    private fun handleMediaClick(entry: MediaEntry) {
+        registerFolderSkipQueueFor(entry)
         if (UsbOtgManager.isUsbPath(entry.path)) {
             scope.launch {
                 val streamUrl = UsbOtgManager.openStreamUrl(context, entry.path) ?: return@launch

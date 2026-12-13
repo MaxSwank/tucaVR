@@ -46,21 +46,8 @@ class ResumePromptScreen internal constructor(
         scope.launch {
             val existing = findHistory(source)
             if (existing != null && existing.isResumable()) {
-                when (getPolicy()) {
-                    com.tucavr.history.PlaybackResumePolicy.ASK -> {
-                        showModal(
-                            existing,
-                            { onDecided(existing.positionMs) },
-                            { onDecided(null) },
-                        )
-                    }
-                    com.tucavr.history.PlaybackResumePolicy.RESUME -> {
-                        onDecided(existing.positionMs)
-                    }
-                    com.tucavr.history.PlaybackResumePolicy.START -> {
-                        onDecided(null)
-                    }
-                }
+                // Always resume at the last saved timestamp without showing a confirmation popup.
+                onDecided(existing.positionMs)
             } else {
                 onDecided(null)
             }

@@ -159,7 +159,7 @@ inline void PerformRecenterAndReset(AppState& state, const XrQuaternionf& headOr
     state.screenScaleY = state.defaultScreenScaleY;
     state.videoSphereYawOffset = 0.0f;
     state.videoSpherePitchOffset = 0.0f;
-    state.videoSphereZoom = 1.0f;
+    state.videoSphereZoom = vrplayer::kDefaultSphereZoom;
     state.userCustomScreenScale = false;
     ::g_resetScreenPositionRequested.store(true);
     state.isScreenGrabbed = false;
@@ -1555,7 +1555,7 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
         state.screenScaleY = state.defaultScreenScaleY;
         state.videoSphereYawOffset = 0.0f;
         state.videoSpherePitchOffset = 0.0f;
-        state.videoSphereZoom = 1.0f;
+        state.videoSphereZoom = vrplayer::kDefaultSphereZoom;
         state.userCustomScreenScale = false;
         state.isScreenGrabbed = false;
         LOGI("Screen: position and scale reset to current environment defaults: pos={%.2f, %.2f, %.2f}, scale={%.2f, %.2f}",
@@ -1876,11 +1876,16 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
         stickIn.leftY = leftStick.currentState.y;
         stickIn.rightX = rightStick.currentState.x;
         stickIn.rightY = rightStick.currentState.y;
-        stickIn.leftGripHeld = squeezeStateL.currentState > 0.5f;
-        stickIn.rightGripHeld = squeezeStateR.currentState > 0.5f;
-        // Secondary (non-pointer) controller's index trigger also acts as the track-skip modifier.
+        stickIn.leftGripHeld = squeezeStateL.currentState > 0.25f;
+        stickIn.rightGripHeld = squeezeStateR.currentState > 0.25f;
+        // Secondary (cross-hand) trigger modifier: holding Left Trigger while pushing Right Stick,
+        // or holding Right Trigger while pushing Left Stick (independent of ShouldUseLeftPointer).
+        const bool leftTrig = (triggerL.currentState == XR_TRUE);
+        const bool rightTrig = (triggerR.currentState == XR_TRUE);
+        const bool leftStickMoved = std::fabs(stickIn.leftX) >= vrplayer::kThumbstickDeadzone;
+        const bool rightStickMoved = std::fabs(stickIn.rightX) >= vrplayer::kThumbstickDeadzone;
         stickIn.secondaryTriggerHeld =
-            controllerActive && ((useLeft ? triggerR.currentState : triggerL.currentState) == XR_TRUE);
+            controllerActive && ((leftTrig && rightStickMoved) || (rightTrig && leftStickMoved));
         stickIn.leftScrollingPanel = aimingScrollablePanel;
         stickIn.rightScrollingPanel = aimingScrollablePanel;
         stickIn.isScreenGrabbed = state.isScreenGrabbed;
@@ -1912,6 +1917,9 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
         }
 
         if (stickRes.trackSkipDelta != 0) {
+            LOGI("Input: Track skip triggered (delta=%d, gripL=%d, gripR=%d, secTrig=%d)",
+                 stickRes.trackSkipDelta, (int)stickIn.leftGripHeld, (int)stickIn.rightGripHeld,
+                 (int)stickIn.secondaryTriggerHeld);
             NotifySkipTrack(state, stickRes.trackSkipDelta);
             FireHaptic(state, activeHapticPath, 0.45f, 25000000 /* 25ms */);
         }

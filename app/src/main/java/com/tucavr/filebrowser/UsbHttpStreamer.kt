@@ -67,7 +67,14 @@ object UsbHttpStreamer {
                     while (!socket.isClosed) {
                         try {
                             val client = socket.accept()
-                            pool.execute { handleClient(client) }
+                            pool.execute {
+                                try {
+                                    handleClient(client)
+                                } catch (e: Exception) {
+                                    // Normal when FFmpeg closes a range request early after probing/seeking.
+                                    Log.d(TAG, "USB HTTP client closed: ${e.javaClass.simpleName}: ${e.message}")
+                                }
+                            }
                         } catch (_: Exception) {
                             if (socket.isClosed) break
                         }
