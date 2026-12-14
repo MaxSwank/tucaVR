@@ -25,7 +25,7 @@ data class GridConfig(
 
     companion object {
         const val MIN_DIM = 1
-        const val MAX_DIM = 3
+        const val MAX_DIM = 4
         const val DEFAULT_ROWS = 2
         const val DEFAULT_COLS = 2
         const val DEFAULT_SWAP_DELAY_SEC = 5

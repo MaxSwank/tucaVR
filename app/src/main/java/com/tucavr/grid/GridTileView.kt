@@ -163,8 +163,8 @@ class GridTileView(
             statusBadge.bringToFront()
         }
 
-        // Strict 4 MB per-tile buffer cap so 9 simultaneous tiles (+ 1 standby swap) use ~40 MB
-        // instead of exhausting the Android Java heap (OOM).
+        // Strict 2.5 MB per-tile buffer cap so up to 16 simultaneous tiles (4x4) + 1 standby swap
+        // use ~42 MB total instead of exhausting the Android Java heap (OOM).
         val loadControl =
             DefaultLoadControl.Builder()
                 .setAllocator(DefaultAllocator(true, 32 * 1024))
@@ -174,7 +174,7 @@ class GridTileView(
                     /* bufferForPlaybackMs = */ 300,
                     /* bufferForPlaybackAfterRebufferMs = */ 600,
                 )
-                .setTargetBufferBytes(4 * 1024 * 1024)
+                .setTargetBufferBytes(2_560 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .build()
 

@@ -16,9 +16,9 @@ class GridSlotAssignerTest {
         assertEquals(1, clampedLow.cols)
         assertEquals(GridConfig.DEFAULT_SWAP_DELAY_SEC, clampedLow.swapDelaySec)
 
-        val clampedHigh = GridConfig(rows = 5, cols = 4, swapDelaySec = 10).normalized()
-        assertEquals(3, clampedHigh.rows)
-        assertEquals(3, clampedHigh.cols)
+        val clampedHigh = GridConfig(rows = 6, cols = 5, swapDelaySec = 10).normalized()
+        assertEquals(4, clampedHigh.rows)
+        assertEquals(4, clampedHigh.cols)
         assertEquals(10, clampedHigh.swapDelaySec)
     }
 
