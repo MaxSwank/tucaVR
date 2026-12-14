@@ -2054,6 +2054,12 @@ impl PlaybackController {
         self.selected_subtitle_track = -1;
     }
 
+    /// Drops any cached remote file handles (e.g. `SmbFileSource` in `ConnectionCache`) so Windows
+    /// SMB does not reject a subsequent delete with `STATUS_SHARING_VIOLATION`.
+    pub fn clear_connection_cache(&mut self) {
+        self.connection_cache = crate::demuxer::ConnectionCache::default();
+    }
+
     pub fn get_progress(&self) -> (f64, f64) {
         (self.sync_manager.get_master_clock(), self.duration)
     }

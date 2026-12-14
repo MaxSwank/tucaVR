@@ -1217,7 +1217,8 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
             state.triggerScreenGesture.Cancel();
         }
         const bool canUseTriggerScreenGesture =
-            (dispatchHitPanel == 0) && !state.isTouchDown && !keyboardActive && !state.bothHandsPinching && state.hasRay && !state.isScreenGrabbed;
+            (dispatchHitPanel == 0) && !state.isTouchDown && !keyboardActive && !state.bothHandsPinching &&
+            state.hasRay && (!state.isScreenGrabbed || state.isTriggerDraggingScreen);
         const bool canDragWithTrigger = screenActive;
         const vrplayer::TriggerGestureResult trigGesture = vrplayer::UpdateTriggerScreenGesture(
             state.triggerScreenGesture,

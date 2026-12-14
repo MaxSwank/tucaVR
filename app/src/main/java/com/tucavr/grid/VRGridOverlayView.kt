@@ -42,6 +42,7 @@ class VRGridOverlayView(
     private var config: GridConfig = GridConfig()
     private var tiles: MutableList<GridTileView> = mutableListOf()
     private var slotVideoIndices: MutableList<Int> = mutableListOf()
+    private var slotRetryCounts: MutableList<Int> = mutableListOf()
     private val swapSlotDeck = GridSlotDeck()
     private var hoveredSlotIndex: Int = -1
     private var startupJob: Job? = null
@@ -108,6 +109,7 @@ class VRGridOverlayView(
         tiles.forEach { it.release() }
         tiles.clear()
         slotVideoIndices.clear()
+        slotRetryCounts.clear()
         gridContainer.removeAllViews()
 
         // Drop all Rust loopback proxy streams immediately so remote SMB/FTP/SFTP handles close.
@@ -156,6 +158,7 @@ class VRGridOverlayView(
                 resolved.first,
                 resolved.second,
                 randomStart = config.randomStartEnabled,
+                preferSoftwareDecoder = slotIndex >= HARDWARE_DECODER_TILE_LIMIT,
             ) { succeeded ->
                 if (succeeded && slotIndex in slotVideoIndices.indices) {
                     slotVideoIndices[slotIndex] = nextVideoIdx
@@ -203,6 +206,7 @@ class VRGridOverlayView(
         val slotCount = config.slotCount
         val assigned = GridSlotAssigner.assignInitialSlots(sources.size, slotCount)
         slotVideoIndices = assigned.toMutableList()
+        slotRetryCounts = MutableList(slotCount) { 0 }
         swapSlotDeck.reset(slotCount)
 
         val gutterPx = (4 * resources.displayMetrics.density).toInt().coerceAtLeast(2)
@@ -233,6 +237,9 @@ class VRGridOverlayView(
                         },
                         onTileDoubleClick = {
                             swapTileNow(mySlotIndex)
+                        },
+                        onTileFailed = {
+                            scheduleTileRetry(mySlotIndex)
                         },
                     )
                 val cellLp =
@@ -267,6 +274,7 @@ class VRGridOverlayView(
                             resolved.first,
                             resolved.second,
                             randomStart = config.randomStartEnabled,
+                            preferSoftwareDecoder = slotIndex >= HARDWARE_DECODER_TILE_LIMIT,
                         )
                     }
                     if (slotIndex % 2 == 1 && slotIndex + 1 < tiles.size) {
@@ -274,6 +282,52 @@ class VRGridOverlayView(
                     }
                 }
             }
+    }
+
+    /**
+     * Automatically retries a tile that hit a transient IO or decoder error after a short backoff,
+     * up to [MAX_TILE_RETRIES] attempts (picking a fresh video if multiple videos exist).
+     */
+    private fun scheduleTileRetry(slotIndex: Int) {
+        if (slotIndex !in tiles.indices || slotIndex !in slotRetryCounts.indices) return
+        val attempt = slotRetryCounts[slotIndex]
+        if (attempt >= MAX_TILE_RETRIES) return
+        slotRetryCounts[slotIndex] = attempt + 1
+        val tile = tiles[slotIndex]
+        val backoffMs = RETRY_BASE_DELAY_MS * (attempt + 1)
+
+        scope.launch {
+            delay(backoffMs)
+            if (!isActive || slotIndex !in tiles.indices || tiles[slotIndex] !== tile) return@launch
+            val nextVideoIdx =
+                GridSlotAssigner.pickVideoForSlot(
+                    slotIndex = slotIndex,
+                    currentSlotVideoIndices = slotVideoIndices,
+                    totalVideos = sources.size,
+                ) ?: slotVideoIndices.getOrNull(slotIndex) ?: return@launch
+            val nextSource = sources.getOrNull(nextVideoIdx) ?: return@launch
+            val resolved = resolvePlayableUri(nextSource) ?: return@launch
+            if (!isActive || slotIndex !in tiles.indices || tiles[slotIndex] !== tile) {
+                resolved.second?.let { proxy ->
+                    withContext(Dispatchers.IO) { activity.nativeGridProxyUnregister(proxy) }
+                }
+                return@launch
+            }
+            Log.i(TAG, "Retrying grid tile $slotIndex (attempt ${attempt + 1}/$MAX_TILE_RETRIES)")
+            tile.prepareAndSwap(
+                resolved.first,
+                resolved.second,
+                randomStart = config.randomStartEnabled,
+                preferSoftwareDecoder = slotIndex >= HARDWARE_DECODER_TILE_LIMIT,
+            ) { succeeded ->
+                if (succeeded && slotIndex in slotVideoIndices.indices) {
+                    slotVideoIndices[slotIndex] = nextVideoIdx
+                    if (slotIndex in slotRetryCounts.indices) {
+                        slotRetryCounts[slotIndex] = 0
+                    }
+                }
+            }
+        }
     }
 
     private fun restartRandomSwapLoop() {
@@ -315,10 +369,11 @@ class VRGridOverlayView(
                     }
 
                     tile.prepareAndSwap(
-                resolved.first,
-                resolved.second,
-                randomStart = config.randomStartEnabled,
-            ) { succeeded ->
+                        resolved.first,
+                        resolved.second,
+                        randomStart = config.randomStartEnabled,
+                        preferSoftwareDecoder = slotIdx >= HARDWARE_DECODER_TILE_LIMIT,
+                    ) { succeeded ->
                         if (succeeded && slotIdx in slotVideoIndices.indices) {
                             slotVideoIndices[slotIdx] = nextVideoIdx
                         }
@@ -363,6 +418,9 @@ class VRGridOverlayView(
 
     companion object {
         private const val TAG = "VRGridOverlayView"
-        private const val STAGGER_DELAY_MS = 150L
+        private const val STAGGER_DELAY_MS = 200L
+        private const val HARDWARE_DECODER_TILE_LIMIT = 6
+        private const val MAX_TILE_RETRIES = 3
+        private const val RETRY_BASE_DELAY_MS = 1_500L
     }
 }

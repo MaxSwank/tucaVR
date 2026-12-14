@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultAllocator
 import com.tucavr.R
@@ -41,6 +42,7 @@ class GridTileView(
     private val onReleaseProxyUrl: (String) -> Unit,
     private val onTileHovered: () -> Unit = {},
     private val onTileDoubleClick: () -> Unit = {},
+    private val onTileFailed: () -> Unit = {},
 ) : FrameLayout(context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastTapDownMs = 0L
@@ -149,6 +151,7 @@ class GridTileView(
         mediaUri: Uri,
         proxyUrl: String?,
         randomStart: Boolean = true,
+        preferSoftwareDecoder: Boolean = false,
         onSwapComplete: (Boolean) -> Unit = {},
     ) {
         cancelStandby()
@@ -189,11 +192,32 @@ class GridTileView(
                 )
             }
 
-        // Allow ExoPlayer to fall back to software decoding (e.g. dav1d / c2.android.*) if the
-        // Qualcomm hardware VPU hits its concurrent instance limit on 3x3 grids.
+        // Prefer low-latency hardware decoders (e.g. c2.qti.av1.decoder.low_latency) which allocate
+        // fewer DMA output buffers per stream than the standard 23-buffer decoder; for tiles 7..16
+        // also prefer software decoders when the OS provides one (e.g. H.264/HEVC).
         val renderersFactory =
             DefaultRenderersFactory(context)
                 .setEnableDecoderFallback(true)
+                .apply {
+                    setMediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+                        val all =
+                            MediaCodecSelector.DEFAULT.getDecoderInfos(
+                                mimeType,
+                                requiresSecureDecoder,
+                                requiresTunnelingDecoder,
+                            )
+                        val lowLatency = all.filter { it.name.contains("low_latency", ignoreCase = true) }
+                        val sw = all.filter { it.softwareOnly }
+                        val rest = all.filter { it !in lowLatency && it !in sw }
+                        if (preferSoftwareDecoder && sw.isNotEmpty()) {
+                            sw + lowLatency + rest
+                        } else if (lowLatency.isNotEmpty()) {
+                            lowLatency + sw + rest
+                        } else {
+                            all
+                        }
+                    }
+                }
 
         val player =
             try {
@@ -308,10 +332,14 @@ class GridTileView(
                         cancelStandby()
                         if (activeSlot == null) {
                             showErrorBadge(error.errorCodeName)
+                            onTileFailed()
                         }
                         onSwapComplete(false)
                     } else if (activeSlot === slot) {
+                        activeSlot = null
+                        releaseSlot(slot)
                         showErrorBadge(error.errorCodeName)
+                        onTileFailed()
                     }
                 }
             },

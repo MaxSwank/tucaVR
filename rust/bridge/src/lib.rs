@@ -1528,10 +1528,28 @@ pub extern "C" fn smb_delete_file(
         }
     };
     let path = unsafe { cstr_to_string(path).unwrap_or_default() };
-    match protocols::smb::delete_file(&target, &path) {
-        Ok(()) => string_to_c_char("OK".to_string()),
-        Err(e) => error_to_c_char(e),
+
+    // Synchronously stop the active player AND drop `ConnectionCache` + Grid proxy handles so
+    // Windows SMB releases its exclusive file handle before we send SMB2 DELETE.
+    if let Ok(mut controller) = CONTROLLER.lock() {
+        controller.stop();
+        controller.clear_connection_cache();
     }
+    protocols::local_http_proxy::clear_global();
+
+    let mut last_err = String::new();
+    for attempt in 0..4u32 {
+        let wait_ms = if attempt == 0 { 100 } else { 250 };
+        std::thread::sleep(std::time::Duration::from_millis(wait_ms));
+        match protocols::smb::delete_file(&target, &path) {
+            Ok(()) => return string_to_c_char("OK".to_string()),
+            Err(e) => {
+                log::warn!("smb_delete_file attempt {} failed for '{}': {}", attempt + 1, path, e);
+                last_err = e;
+            }
+        }
+    }
+    error_to_c_char(last_err)
 }
 
 // A JNI scan cannot see its coroutine being cancelled; Kotlin forwards the cancellation through

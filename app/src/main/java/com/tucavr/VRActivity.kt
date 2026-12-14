@@ -2100,9 +2100,14 @@ class VRActivity : NativeActivity() {
             folderSkipActions.getOrNull(folderSkipIndex)
                 ?: currentPlaybackSource?.let { src -> { resumePlaybackSourceAfterGrid(src) } }
 
-        // Stop the active single-video Rust/MediaCodec decoder so the XR2 Gen 2 VPU has maximum
-        // headroom for the simultaneous grid tiles.
+        // Stop the active single-video Rust/MediaCodec decoder and flush in-memory caches so the
+        // Quest 3 has maximum DMA and heap headroom for simultaneous grid tiles.
         nativeStopVideo()
+        com.tucavr.filebrowser.ThumbnailCache.onTrimMemory(
+            android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE,
+        )
+        browserPresentation?.suspendForPlayback()
+        System.gc()
         isGridModeActive = true
         nativeSetUiPanelGeometry(FeatureFlags.getUiPanelDistance(this), 100f)
         nativeSetGridModeActive(true)
@@ -2309,12 +2314,16 @@ class VRActivity : NativeActivity() {
         val profileKey = activeVideoProfileKey
         val title = activeVideoProfileTitle.ifBlank { resolveSourceTitle(source) }
         val prevQueue = folderSkipActions.toList()
+        val prevSources = folderPlaybackSources.toList()
         val deletedIdx = folderSkipIndex
         val hasPlaylist = playlistQueueManager.currentPlaylist != null
 
-        // Stop playback first so Windows SMB / USB stream releases the file handle cleanly,
-        // while keeping the Home/Files panel hidden so the transition feels like a normal skip.
-        nativeStopVideo()
+        // Keep the Home/Files panel hidden so the transition feels like a normal skip.
+        // For SMB, Rust's `smb_delete_file` synchronously stops playback and drops `ConnectionCache`
+        // without setting `hasActiveMedia = false`, preventing the Home screen from flashing up.
+        if (source !is PlaybackSource.Smb) {
+            nativeStopVideo()
+        }
         requestUiPanelHidden()
 
         CoroutineScope(Dispatchers.IO).launch {
@@ -2366,6 +2375,7 @@ class VRActivity : NativeActivity() {
             // discover the remaining videos in the same Local / SMB folder on IO thread so we seamlessly
             // play the next video instead of dropping back to the Files screen.
             var fallbackActions: List<() -> Unit>? = null
+            var fallbackSources: List<PlaybackSource> = emptyList()
             if (result.isSuccess && !hasPlaylist && !(prevQueue.size > 1 && deletedIdx in prevQueue.indices)) {
                 when (source) {
                     is PlaybackSource.LocalFile -> {
@@ -2383,6 +2393,7 @@ class VRActivity : NativeActivity() {
                                 .orEmpty()
                         if (siblings.isNotEmpty()) {
                             fallbackActions = siblings.map { f -> { playFile(f.absolutePath, f.length(), null) } }
+                            fallbackSources = siblings.map { f -> PlaybackSource.LocalFile(f.absolutePath, f.length()) }
                         }
                     }
                     is PlaybackSource.Smb -> {
@@ -2422,6 +2433,7 @@ class VRActivity : NativeActivity() {
                                     .sortedBy { it.first.lowercase() }
                             if (videos.isNotEmpty()) {
                                 fallbackActions = videos.map { (vPath, vSize) -> { playSmb(server, vPath, vSize, null) } }
+                                fallbackSources = videos.map { (vPath, vSize) -> PlaybackSource.Smb(server, vPath, vSize) }
                             }
                         }
                     }
@@ -2443,6 +2455,12 @@ class VRActivity : NativeActivity() {
                         }
                         prevQueue.size > 1 && deletedIdx in prevQueue.indices -> {
                             val updatedQueue = prevQueue.filterIndexed { index, _ -> index != deletedIdx }
+                            val updatedSources =
+                                if (prevSources.size == prevQueue.size) {
+                                    prevSources.filterIndexed { index, _ -> index != deletedIdx }
+                                } else {
+                                    emptyList()
+                                }
                             val nextIdx =
                                 if (isRandomSkipEnabled) {
                                     randomSkipDeck.reset(updatedQueue.size, -1)
@@ -2450,7 +2468,7 @@ class VRActivity : NativeActivity() {
                                 } else {
                                     deletedIdx.coerceAtMost(updatedQueue.lastIndex)
                                 }
-                            setFolderSkipQueue(updatedQueue, nextIdx)
+                            setFolderSkipQueue(updatedQueue, nextIdx, updatedSources)
                             updatedQueue[nextIdx].invoke()
                         }
                         !fallbackActions.isNullOrEmpty() -> {
@@ -2462,7 +2480,7 @@ class VRActivity : NativeActivity() {
                                 } else {
                                     0
                                 }
-                            setFolderSkipQueue(queue, nextIdx)
+                            setFolderSkipQueue(queue, nextIdx, fallbackSources)
                             queue[nextIdx].invoke()
                         }
                         else -> {
@@ -2477,7 +2495,12 @@ class VRActivity : NativeActivity() {
                         localizedContext().getString(R.string.player_delete_failed, reason),
                         Toast.LENGTH_LONG,
                     ).show()
-                    stopPlayback()
+                    // Keep playback going cleanly instead of dumping the user back to Home.
+                    if (source is PlaybackSource.Smb) {
+                        playSmb(source.server, source.path, source.sizeBytes)
+                    } else {
+                        stopPlayback()
+                    }
                 }
             }
         }
