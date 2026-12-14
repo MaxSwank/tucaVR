@@ -223,6 +223,9 @@ dependencies {
     implementation("me.jahnen.libaums:core:0.10.0")
     implementation("me.jahnen:java-fs:0.1.4")
 
+    // Grid Mode multi-video playback (1x1 up to 3x3 simultaneous tiles)
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+
     // JVM unit tests (app/src/test) — the file browser's pure logic
     // (MediaSorter, DirectoryNavigator, DirectoryLister, the ThumbnailGenerator
     // cache key) runs directly on the JVM, with no emulator/Robolectric,

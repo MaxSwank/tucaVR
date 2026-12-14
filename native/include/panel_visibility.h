@@ -12,6 +12,7 @@ struct PanelVisibilityInput {
     bool hasActiveMedia = false;
     bool browserActive = false;
     bool statsFullActive = false;
+    bool gridModeActive = false;
     bool colorScaleBiasSupported = false;
 };
 
@@ -38,9 +39,12 @@ inline PanelAlphaTargets ResolvePanelAlphaTargets(const PanelVisibilityInput &in
     if (in.browserActive) {
         return targets;
     }
-    targets.ui = (in.uiAwake || in.statsFullActive) ? 1.0f : 0.0f;
+    targets.ui = (in.uiAwake || in.statsFullActive || in.gridModeActive) ? 1.0f : 0.0f;
     targets.controls =
-        (ControlsMayShow(in.hasActiveMedia, in.browserActive, in.statsFullActive) && in.controlsAwake) ? 1.0f : 0.0f;
+        (ControlsMayShow(in.hasActiveMedia || in.gridModeActive, in.browserActive, in.statsFullActive) &&
+         in.controlsAwake)
+            ? 1.0f
+            : 0.0f;
     return targets;
 }
 

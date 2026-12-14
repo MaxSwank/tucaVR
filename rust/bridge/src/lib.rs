@@ -4062,3 +4062,61 @@ pub extern "C" fn set_network_connect_timeout_secs(secs: u32) {
 pub extern "C" fn get_network_connect_timeout_secs() -> u32 {
     protocols::get_connect_timeout_secs() as u32
 }
+
+// ---------------------------------------------------------------------------
+// Localhost HTTP Range proxy for Grid Mode (SMB, SFTP, FTP, NFS, WebDAV)
+// ---------------------------------------------------------------------------
+
+/// Registers a remote URI (`smb://`, `sftp://`, `ftp://`, `nfs://`, `webdav://`, etc.)
+/// with the Rust loopback HTTP Range proxy and copies the resulting `http://127.0.0.1:<port>/stream/<id>`
+/// UTF-8 string into `out_buf`. Takes an explicit byte length because internal protocol URIs use
+/// embedded NUL (`\0`) separators. Returns byte length written, or -1 on error.
+#[no_mangle]
+pub extern "C" fn grid_proxy_register(
+    uri_ptr: *const u8,
+    uri_len: usize,
+    out_buf: *mut u8,
+    capacity: usize,
+) -> i32 {
+    if uri_ptr.is_null() || uri_len == 0 || out_buf.is_null() || capacity == 0 {
+        return -1;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(uri_ptr, uri_len) };
+    let uri = match std::str::from_utf8(slice) {
+        Ok(s) => s,
+        Err(_) => return -1,
+    };
+    match protocols::local_http_proxy::register_global(uri) {
+        Ok(local_url) => {
+            let bytes = local_url.as_bytes();
+            if bytes.len() > capacity {
+                return -1;
+            }
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, bytes.len());
+            }
+            bytes.len() as i32
+        }
+        Err(e) => {
+            log::warn!("grid_proxy_register failed: {e}");
+            -1
+        }
+    }
+}
+
+/// Unregisters a previously registered Grid proxy stream URL or token.
+#[no_mangle]
+pub extern "C" fn grid_proxy_unregister(url_or_token_ptr: *const std::os::raw::c_char) {
+    if url_or_token_ptr.is_null() {
+        return;
+    }
+    if let Ok(s) = unsafe { std::ffi::CStr::from_ptr(url_or_token_ptr) }.to_str() {
+        protocols::local_http_proxy::unregister_global(s);
+    }
+}
+
+/// Clears all Grid proxy stream registrations and closes their remote network readers.
+#[no_mangle]
+pub extern "C" fn grid_proxy_clear_all() {
+    protocols::local_http_proxy::clear_global();
+}

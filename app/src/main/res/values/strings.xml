@@ -1000,4 +1000,15 @@
     <string name="color_label_saturation">Saturation</string>
     <string name="color_label_shadows">Shadows</string>
     <string name="color_label_wheel">White Balance</string>
+    <string name="player_btn_grid">Grid Mode</string>
+    <string name="grid_modal_title">Grid Mode</string>
+    <string name="grid_rows_label">Rows:</string>
+    <string name="grid_cols_label">Cols:</string>
+    <string name="grid_randomize_header">⚡ RANDOMIZE</string>
+    <string name="grid_random_start_label">Random Start</string>
+    <string name="grid_random_swap_label">Random Swap</string>
+    <string name="grid_delay_label">Delay:</string>
+    <string name="grid_exit_button">Exit Grid</string>
+    <string name="grid_tile_loading">Loading…</string>
+    <string name="grid_tile_decoder_limit">Decoder limit</string>
 </resources>

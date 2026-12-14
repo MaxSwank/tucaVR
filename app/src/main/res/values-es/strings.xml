@@ -991,4 +991,15 @@
     <string name="color_label_saturation">Saturación</string>
     <string name="color_label_shadows">Sombras</string>
     <string name="color_label_wheel">Balance de Blancos</string>
+    <string name="player_btn_grid">Modo Cuadrícula</string>
+    <string name="grid_modal_title">Modo Cuadrícula</string>
+    <string name="grid_rows_label">Filas:</string>
+    <string name="grid_cols_label">Columnas:</string>
+    <string name="grid_randomize_header">⚡ ALEATORIO</string>
+    <string name="grid_random_start_label">Inicio Aleatorio</string>
+    <string name="grid_random_swap_label">Cambio Aleatorio</string>
+    <string name="grid_delay_label">Intervalo:</string>
+    <string name="grid_exit_button">Salir de Cuadrícula</string>
+    <string name="grid_tile_loading">Cargando…</string>
+    <string name="grid_tile_decoder_limit">Límite de decodificador</string>
 </resources>

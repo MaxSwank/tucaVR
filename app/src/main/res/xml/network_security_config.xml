@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Allow cleartext HTTP for local loopback proxies (USB/SMB Grid Mode on 127.0.0.1)
+         and local LAN DLNA/HTTP media servers. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

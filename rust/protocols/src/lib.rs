@@ -13,6 +13,7 @@ pub mod folder_scan;
 pub mod ftp;
 pub mod hls;
 pub mod http;
+pub mod local_http_proxy;
 pub mod nfs;
 pub mod prefetch;
 mod retry;

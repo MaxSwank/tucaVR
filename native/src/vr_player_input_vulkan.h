@@ -125,6 +125,31 @@ inline void NotifySkipTrack(AppState& state, int delta) {
     }
 }
 
+inline void NotifyGridSeekHovered(AppState& state, float deltaSeconds) {
+    if (deltaSeconds == 0.0f || !state.app || !state.app->activity || !state.app->activity->vm) return;
+    JNIEnv* env = nullptr;
+    state.app->activity->vm->AttachCurrentThread(&env, nullptr);
+    if (!env) return;
+
+    jclass vrActivityClass = env->GetObjectClass(state.app->activity->clazz);
+    if (vrActivityClass) {
+        jmethodID method = env->GetStaticMethodID(
+            vrActivityClass,
+            "onGridSeekHovered",
+            "(Lcom/tucavr/VRActivity;F)V");
+        if (method) {
+            env->CallStaticVoidMethod(
+                vrActivityClass,
+                method,
+                state.app->activity->clazz,
+                static_cast<jfloat>(deltaSeconds));
+        } else {
+            env->ExceptionClear();
+        }
+        env->DeleteLocalRef(vrActivityClass);
+    }
+}
+
 // Notifies Kotlin to step playback speed faster (+1) or slower (-1) and display the speed badge.
 inline void NotifyStepSpeed(AppState& state, int delta) {
     if (delta == 0 || !state.app || !state.app->activity || !state.app->activity->vm) return;
@@ -177,6 +202,8 @@ inline void PerformRecenterAndReset(AppState& state, const XrQuaternionf& headOr
         state.bedModeEnabled, headOrientation, headCenter, 1.5f);
     vrplayer::ApplyRecenter(state, res);
     state.screenPosition = state.defaultScreenPosition;
+    state.gridUiOffset = {0.0f, 0.0f, 0.0f};
+    state.isGridDragging = false;
     state.screenScaleX = state.defaultScreenScaleX;
     state.screenScaleY = state.defaultScreenScaleY;
     state.videoSphereYawOffset = 0.0f;
@@ -267,8 +294,10 @@ inline SceneTransforms ComputeSceneTransforms(const AppState& state, const XrVec
         ? headCenter
         : Vec3Add(state.sceneTranslationOffset, {0.0f, 1.5f, 0.0f});
 
-    // UI: billboard - always facing the head
-    XrVector3f baseUiPos = {0.0f, 1.36f, -state.uiCylinderRadius};
+    // UI: billboard - always facing the head (plus optional user drag offset in Grid Mode)
+    XrVector3f baseUiPos = state.gridModeActive
+        ? Vec3Add({0.0f, 1.36f, -state.uiCylinderRadius}, state.gridUiOffset)
+        : XrVector3f{0.0f, 1.36f, -state.uiCylinderRadius};
     XrVector3f worldUiPos = vrplayer::BasePointToWorld(baseUiPos, sceneAnchor, state.sceneOrientationMatrix);
     XrVector3f toHead = Vec3Sub(headCenter, worldUiPos);
     toHead.y = 0.0f;
@@ -346,6 +375,7 @@ inline vrplayer::PerPanel PanelDistancesToHead(const SceneTransforms& scene, con
 inline void DismissFullStatsFromNative(AppState& state) {
     state.statsFullActive = false;
     ::g_statsFullActive.store(false);
+    ::g_gridModeActive.store(false);
     if (!state.app || !state.app->activity || !state.app->activity->vm) return;
     JNIEnv* env = nullptr;
     state.app->activity->vm->AttachCurrentThread(&env, nullptr);
@@ -377,7 +407,7 @@ inline void ApplyPanelToggle(AppState& state, vrplayer::PanelToggle toggle) {
     } else if (toggle == vrplayer::PanelToggle::Show) {
         state.uiIdleTime = 0.0f;
         state.uiAlpha = 1.0f;
-        if (vrplayer::ControlsMayShow(state.hasActiveMedia, state.browserActive, state.statsFullActive)) {
+        if (vrplayer::ControlsMayShow(state.hasActiveMedia || state.gridModeActive, state.browserActive, state.statsFullActive)) {
             state.controlsIdleTime = 0.0f;
             state.controlsAlpha = 1.0f;
             state.controlsExplicitlyDismissed = false;
@@ -649,7 +679,7 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
 
             // T5.5: Mapeamento de gestos de palma (Palm Up = mostrar controles, Palm Down = ocultar)
             if (activeHandOut.isPalmUp) {
-                if (vrplayer::ControlsMayShow(state.hasActiveMedia, state.browserActive, state.statsFullActive)) {
+                if (vrplayer::ControlsMayShow(state.hasActiveMedia || state.gridModeActive, state.browserActive, state.statsFullActive)) {
                     state.controlsIdleTime = 0.0f;
                     state.controlsAlpha = 1.0f;
                     state.controlsExplicitlyDismissed = false;
@@ -705,6 +735,12 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
     }
 
     state.statsFullActive = ::g_statsFullActive.load();
+    state.gridModeActive = ::g_gridModeActive.load();
+    if (state.gridModeActive != state.prevGridModeActive) {
+        state.gridUiOffset = {0.0f, 0.0f, 0.0f};
+        state.isGridDragging = false;
+        state.prevGridModeActive = state.gridModeActive;
+    }
     state.uiCylinderRadius = ::g_uiCylinderRadius.load();
     state.uiCylinderCentralAngle = ::g_uiCylinderCentralAngle.load();
     state.modalDocked = ::g_modalDocked.load();
@@ -875,7 +911,7 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
         }
     }
     if (::g_requestControlsPanelVisible.exchange(false)) {
-        if (vrplayer::ControlsMayShow(state.hasActiveMedia, state.browserActive, state.statsFullActive)) {
+        if (vrplayer::ControlsMayShow(state.hasActiveMedia || state.gridModeActive, state.browserActive, state.statsFullActive)) {
             state.controlsIdleTime = 0.0f;
             state.controlsAlpha = 1.0f;
             state.controlsExplicitlyDismissed = false;
@@ -943,11 +979,12 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
     visibility.hasActiveMedia = state.hasActiveMedia;
     visibility.browserActive = state.browserActive;
     visibility.statsFullActive = state.statsFullActive;
+    visibility.gridModeActive = state.gridModeActive;
     visibility.colorScaleBiasSupported = state.supportsColorScaleBias;
     const vrplayer::PanelAlphaTargets alphaTargets = vrplayer::ResolvePanelAlphaTargets(visibility);
     float uiTargetAlpha = alphaTargets.ui;
     float controlsTargetAlpha = alphaTargets.controls;
-    if (!state.hasActiveMedia) {
+    if (!state.hasActiveMedia && !state.gridModeActive) {
         state.controlsIdleTime = kUiAutoHideSeconds;
         state.controlsAlpha = 0.0f;
         state.controlsExplicitlyDismissed = true;
@@ -1203,7 +1240,7 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
                     state.controlsAlpha = 0.0f;
                     state.controlsExplicitlyDismissed = true;
                     state.dismissRayDir = state.lastRayDir;
-                } else if (vrplayer::ControlsMayShow(state.hasActiveMedia, state.browserActive, state.statsFullActive)) {
+                } else if (vrplayer::ControlsMayShow(state.hasActiveMedia || state.gridModeActive, state.browserActive, state.statsFullActive)) {
                     state.controlsIdleTime = 0.0f;
                     state.controlsAlpha = 1.0f;
                     state.controlsExplicitlyDismissed = false;
@@ -1261,6 +1298,18 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
             bool controlsVis = (state.controlsAlpha > 0.05f) || (state.controlsIdleTime < kUiAutoHideSeconds);
             bool uiVis = (state.uiAlpha > 0.05f) || (state.uiIdleTime < kUiAutoHideSeconds);
 
+            if (state.gridModeActive) {
+                if (controlsVis) {
+                    state.controlsIdleTime = kUiAutoHideSeconds;
+                    state.controlsAlpha = 0.0f;
+                    state.controlsExplicitlyDismissed = true;
+                } else {
+                    state.controlsIdleTime = 0.0f;
+                    state.controlsAlpha = 1.0f;
+                    state.controlsExplicitlyDismissed = false;
+                }
+                FireHaptic(state, activeHapticPath, 0.3f, 15000000 /* 15ms */);
+            } else {
             bool backHandled = false;
             if (uiVis) {
                 JNIEnv* env = nullptr;
@@ -1278,6 +1327,7 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
 
             if (!backHandled) {
                 ApplyPanelToggle(state, vrplayer::ResolvePanelToggle(state.browserActive, controlsVis || uiVis));
+            }
             }
         }
     }
@@ -1562,6 +1612,8 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
     // Screen position reset requested via JNI or Reset
     if (::g_resetScreenPositionRequested.exchange(false)) {
         state.screenPosition = state.defaultScreenPosition;
+    state.gridUiOffset = {0.0f, 0.0f, 0.0f};
+    state.isGridDragging = false;
         state.screenScaleX = state.defaultScreenScaleX;
         state.screenScaleY = state.defaultScreenScaleY;
         state.videoSphereYawOffset = 0.0f;
@@ -1601,6 +1653,8 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
             state.bedModeEnabled, headOrientation, headCenter, 1.5f);
         vrplayer::ApplyRecenter(state, res);
         state.screenPosition = state.defaultScreenPosition;
+    state.gridUiOffset = {0.0f, 0.0f, 0.0f};
+    state.isGridDragging = false;
         state.screenScaleX = state.defaultScreenScaleX;
         state.screenScaleY = state.defaultScreenScaleY;
         state.userCustomScreenScale = false;
@@ -1703,6 +1757,43 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
             }
         } else {
             // Controller Touch Plus:
+            // - Grid Mode: hold Trigger + Secondary (Grip) and move controller or thumbstick to drag the grid in 3D space
+            const bool gridDragCombo =
+                state.gridModeActive && currTrigger && gripHeld && state.hasRay && !state.modalActive;
+            if (gridDragCombo) {
+                if (!state.isGridDragging) {
+                    state.isGridDragging = true;
+                    const float rawDist = Vec3Length(Vec3Sub(scene.uiCenter, state.lastRayOrigin));
+                    state.gridGrabDistance = std::clamp(rawDist, 0.8f, 6.0f);
+                    const XrVector3f hitWorld =
+                        Vec3Add(state.lastRayOrigin, Vec3Scale(state.lastRayDir, state.gridGrabDistance));
+                    const XrVector3f hitBase =
+                        vrplayer::WorldPointToBase(hitWorld, sceneAnchor, state.sceneOrientationMatrix);
+                    const XrVector3f currentBaseUi =
+                        Vec3Add({0.0f, 1.36f, -state.uiCylinderRadius}, state.gridUiOffset);
+                    state.gridGrabOffsetBase = Vec3Sub(currentBaseUi, hitBase);
+                    FireHaptic(state, activeHapticPath, 0.35f, 20000000 /* 20ms */);
+                } else {
+                    if (sx != 0.0f || sy != 0.0f) {
+                        const float stickSpeed = 1.6f;
+                        state.gridGrabOffsetBase.x += sx * stickSpeed * dt;
+                        state.gridGrabOffsetBase.y += sy * stickSpeed * dt;
+                    }
+                    const XrVector3f targetWorld =
+                        Vec3Add(state.lastRayOrigin, Vec3Scale(state.lastRayDir, state.gridGrabDistance));
+                    const XrVector3f targetBase =
+                        vrplayer::WorldPointToBase(targetWorld, sceneAnchor, state.sceneOrientationMatrix);
+                    const XrVector3f desiredBase = Vec3Add(targetBase, state.gridGrabOffsetBase);
+                    state.gridUiOffset = Vec3Sub(desiredBase, {0.0f, 1.36f, -state.uiCylinderRadius});
+                    state.gridUiOffset.x = std::clamp(state.gridUiOffset.x, -2.5f, 2.5f);
+                    state.gridUiOffset.y = std::clamp(state.gridUiOffset.y, -1.2f, 1.8f);
+                    state.gridUiOffset.z = std::clamp(state.gridUiOffset.z, -2.5f, 0.6f);
+                }
+            } else if (state.isGridDragging) {
+                state.isGridDragging = false;
+                FireHaptic(state, activeHapticPath, 0.2f, 15000000 /* 15ms */);
+            }
+
             // - Trigger hold & move on screen -> drag screen (handled via state.isTriggerDraggingScreen)
             // - Grip hold on screen -> drag screen (+ stick up/down zooms, left/right pushes/pulls)
             // - Grip + Trigger on screen -> direct Z/Y fine adjustment
@@ -1874,11 +1965,57 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
     }
 
     // Unified Skybox VR-style Thumbstick controls (Left & Right sticks + Grip modifiers):
-    // - Stick Left / Right (no Grip): Seek -10s / +10s
-    // - Grip + Stick Left / Right: Previous / Next video in playlist
-    // - Stick Up / Down (no Grip): Zoom screen in / out (or Volume in 180/360 sphere mode)
-    // - Grip + Stick Up / Down: Volume up / down
-    {
+    // - In Grid Mode:
+    //     * Stick Up / Down (no drag): Zoom the entire Grid frame in / out
+    //     * Stick Left / Right (no drag): Seek the currently hovered Grid video tile -10s / +10s
+    // - In single-video playback:
+    //     * Stick Left / Right (no Grip): Seek -10s / +10s
+    //     * Grip + Stick Left / Right: Previous / Next video in playlist
+    //     * Stick Up / Down (no Grip): Zoom screen in / out (or Volume in 180/360 sphere mode)
+    //     * Grip + Stick Up / Down: Volume up / down
+    if (state.gridModeActive) {
+        if (!state.isGridDragging && !state.modalActive) {
+            const float gStickX =
+                (std::fabs(rightStick.currentState.x) >= std::fabs(leftStick.currentState.x))
+                    ? rightStick.currentState.x
+                    : leftStick.currentState.x;
+            const float gStickY =
+                (std::fabs(rightStick.currentState.y) >= std::fabs(leftStick.currentState.y))
+                    ? rightStick.currentState.y
+                    : leftStick.currentState.y;
+            const bool anyGripHeld =
+                (squeezeStateL.currentState > 0.25f) || (squeezeStateR.currentState > 0.25f);
+            const bool anyPrimaryTriggerHeld =
+                (triggerL.currentState == XR_TRUE) || (triggerR.currentState == XR_TRUE) || currTrigger;
+
+            // Zooming the Grid in/out is ONLY allowed when no triggers (primary or secondary) are held.
+            if (!anyGripHeld && !anyPrimaryTriggerHeld && std::fabs(gStickY) > 0.20f) {
+                const float kGridZoomSpeed = 1.4f;
+                state.gridUiOffset.z = std::clamp(
+                    state.gridUiOffset.z + gStickY * kGridZoomSpeed * dt,
+                    -2.5f,
+                    0.75f);
+            }
+
+            // Seeking the hovered Grid tile forward/backward is ONLY allowed while holding Secondary (Grip).
+            if (anyGripHeld && !anyPrimaryTriggerHeld) {
+                const bool crossedRight = (gStickX > 0.55f) && (state.prevGridStickX <= 0.35f);
+                const bool crossedLeft = (gStickX < -0.55f) && (state.prevGridStickX >= -0.35f);
+                if (crossedRight) {
+                    NotifyGridSeekHovered(state, 10.0f);
+                    FireHaptic(state, activeHapticPath, 0.28f, 15000000 /* 15ms */);
+                } else if (crossedLeft) {
+                    NotifyGridSeekHovered(state, -10.0f);
+                    FireHaptic(state, activeHapticPath, 0.28f, 15000000 /* 15ms */);
+                }
+                state.prevGridStickX = gStickX;
+            } else {
+                state.prevGridStickX = 0.0f;
+            }
+        } else {
+            state.prevGridStickX = 0.0f;
+        }
+    } else {
         vrplayer::ThumbstickInput stickIn{};
         stickIn.leftX = leftStick.currentState.x;
         stickIn.leftY = leftStick.currentState.y;

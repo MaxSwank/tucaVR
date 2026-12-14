@@ -375,6 +375,10 @@ extern std::atomic<bool> g_modalPanelHideRequested;
 extern std::atomic<bool> g_modalDocked;
 extern std::atomic<float> g_modalDockedAzimuth;
 extern std::atomic<bool> g_statsFullActive;
+extern std::atomic<bool> g_gridModeActive;
+extern "C" int32_t grid_proxy_register(const uint8_t* uri_ptr, size_t uri_len, uint8_t* out_buf, size_t capacity);
+extern "C" void grid_proxy_unregister(const char* url_or_token_ptr);
+extern "C" void grid_proxy_clear_all();
 extern std::atomic<float> g_uiCylinderRadius;
 extern std::atomic<float> g_uiCylinderCentralAngle;
 extern std::atomic<bool> g_byButtonAsBack;
@@ -550,6 +554,56 @@ Java_com_tucavr_VRActivity_nativeSetModalDocked(JNIEnv*, jobject, jboolean docke
 extern "C" JNIEXPORT void JNICALL
 Java_com_tucavr_VRActivity_nativeSetFullStatsActive(JNIEnv*, jobject, jboolean active) {
     g_statsFullActive.store(active == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_tucavr_VRActivity_nativeSetGridModeActive(JNIEnv*, jobject, jboolean active) {
+    g_gridModeActive.store(active == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_tucavr_VRActivity_nativeGridProxyRegister(JNIEnv* env, jobject, jbyteArray juriBytes) {
+    if (juriBytes == nullptr) {
+        return nullptr;
+    }
+    jsize lenBytes = env->GetArrayLength(juriBytes);
+    if (lenBytes <= 0) {
+        return nullptr;
+    }
+    jbyte* uriBytes = env->GetByteArrayElements(juriBytes, nullptr);
+    if (uriBytes == nullptr) {
+        return nullptr;
+    }
+    char outBuf[512];
+    int32_t len = grid_proxy_register(
+        reinterpret_cast<const uint8_t*>(uriBytes),
+        static_cast<size_t>(lenBytes),
+        reinterpret_cast<uint8_t*>(outBuf),
+        sizeof(outBuf) - 1);
+    env->ReleaseByteArrayElements(juriBytes, uriBytes, JNI_ABORT);
+    if (len <= 0 || static_cast<size_t>(len) >= sizeof(outBuf)) {
+        return nullptr;
+    }
+    outBuf[len] = '\0';
+    return env->NewStringUTF(outBuf);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_tucavr_VRActivity_nativeGridProxyUnregister(JNIEnv* env, jobject, jstring jurl) {
+    if (jurl == nullptr) {
+        return;
+    }
+    const char* urlChars = env->GetStringUTFChars(jurl, nullptr);
+    if (urlChars == nullptr) {
+        return;
+    }
+    grid_proxy_unregister(urlChars);
+    env->ReleaseStringUTFChars(jurl, urlChars);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_tucavr_VRActivity_nativeGridProxyClearAll(JNIEnv*, jobject) {
+    grid_proxy_clear_all();
 }
 
 extern "C" JNIEXPORT void JNICALL

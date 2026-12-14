@@ -503,8 +503,20 @@ class VRActivity : NativeActivity() {
 
         applyTaskDescription()
 
-        // Restore persisted global Volume and Random states on app launch
+        // Restore persisted global Volume, Random, and Grid states on app launch
         isRandomSkipEnabled = globalVolumePrefs.getBoolean("global_random_skip", false)
+        gridConfig =
+            com.tucavr.grid.GridConfig(
+                rows = globalVolumePrefs.getInt("grid_rows", com.tucavr.grid.GridConfig.DEFAULT_ROWS),
+                cols = globalVolumePrefs.getInt("grid_cols", com.tucavr.grid.GridConfig.DEFAULT_COLS),
+                randomStartEnabled = globalVolumePrefs.getBoolean("grid_random_start", true),
+                randomSwapEnabled = globalVolumePrefs.getBoolean("grid_random_swap", false),
+                swapDelaySec =
+                    globalVolumePrefs.getInt(
+                        "grid_swap_delay",
+                        com.tucavr.grid.GridConfig.DEFAULT_SWAP_DELAY_SEC,
+                    ),
+            ).normalized()
         playlistQueueManager.setPlaybackMode(
             if (isRandomSkipEnabled) {
                 com.tucavr.playlist.PlaybackMode.SHUFFLE
@@ -832,6 +844,11 @@ class VRActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        if (isGridModeActive) {
+            isGridModeActive = false
+            nativeSetGridModeActive(false)
+            presentation?.hideGridOverlay()
+        }
         subtitleRasterizer.shutdown()
         (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
             ?.unregisterAudioDeviceCallback(audioDeviceCallback)
@@ -1086,6 +1103,16 @@ class VRActivity : NativeActivity() {
         ) {
             activity.runOnUiThread {
                 activity.skipTrack(delta)
+            }
+        }
+
+        @JvmStatic
+        fun onGridSeekHovered(
+            activity: VRActivity,
+            deltaSeconds: Float,
+        ) {
+            activity.runOnUiThread {
+                activity.presentation?.seekHoveredGridTile((deltaSeconds * 1000f).toLong())
             }
         }
 
@@ -2047,10 +2074,95 @@ class VRActivity : NativeActivity() {
     }
 
     private var folderSkipActions: List<() -> Unit> = emptyList()
+    private var folderPlaybackSources: List<PlaybackSource> = emptyList()
     private var folderSkipIndex: Int = -1
     private val randomSkipDeck = com.tucavr.playlist.RandomSkipDeck()
     var isRandomSkipEnabled: Boolean = false
         private set
+
+    var isGridModeActive: Boolean = false
+        private set
+    var gridConfig: com.tucavr.grid.GridConfig = com.tucavr.grid.GridConfig()
+        private set
+    private var gridResumeAction: (() -> Unit)? = null
+
+    fun enterGridMode() {
+        val sources =
+            when {
+                folderPlaybackSources.isNotEmpty() -> folderPlaybackSources
+                currentPlaybackSource != null -> listOf(currentPlaybackSource!!)
+                else -> emptyList()
+            }
+        if (sources.isEmpty()) return
+
+        onVideoProfileProgress(lastMediaProgressCurrent, lastMediaProgressTotal)
+        gridResumeAction =
+            folderSkipActions.getOrNull(folderSkipIndex)
+                ?: currentPlaybackSource?.let { src -> { resumePlaybackSourceAfterGrid(src) } }
+
+        // Stop the active single-video Rust/MediaCodec decoder so the XR2 Gen 2 VPU has maximum
+        // headroom for the simultaneous grid tiles.
+        nativeStopVideo()
+        isGridModeActive = true
+        nativeSetUiPanelGeometry(FeatureFlags.getUiPanelDistance(this), 100f)
+        nativeSetGridModeActive(true)
+        controlsPresentation?.syncGridModeState(true)
+        presentation?.showGridOverlay(sources, gridConfig)
+    }
+
+    fun updateGridConfig(newConfig: com.tucavr.grid.GridConfig) {
+        gridConfig = newConfig.normalized()
+        globalVolumePrefs
+            .edit()
+            .putInt("grid_rows", gridConfig.rows)
+            .putInt("grid_cols", gridConfig.cols)
+            .putBoolean("grid_random_start", gridConfig.randomStartEnabled)
+            .putBoolean("grid_random_swap", gridConfig.randomSwapEnabled)
+            .putInt("grid_swap_delay", gridConfig.swapDelaySec)
+            .apply()
+        if (isGridModeActive) {
+            presentation?.updateGridConfig(gridConfig)
+        }
+    }
+
+    fun onGridScaleChanged(scale: Float) {
+        gridConfig = gridConfig.copy(gridScale = scale).normalized()
+    }
+
+    fun exitGridMode() {
+        if (!isGridModeActive) return
+        isGridModeActive = false
+        presentation?.hideGridOverlay()
+        nativeSetGridModeActive(false)
+        nativeSetUiPanelGeometry(FeatureFlags.getUiPanelDistance(this), FeatureFlags.getUiPanelFov(this))
+        controlsPresentation?.syncGridModeState(false)
+        val resume = gridResumeAction
+        gridResumeAction = null
+        resume?.invoke()
+    }
+
+    private fun resumePlaybackSourceAfterGrid(source: PlaybackSource) {
+        when (source) {
+            is PlaybackSource.LocalFile -> {
+                if (com.tucavr.filebrowser.UsbOtgManager.isUsbPath(source.path)) {
+                    CoroutineScope(Dispatchers.Main).launch {
+                        val streamUrl = com.tucavr.filebrowser.UsbOtgManager.openStreamUrl(this@VRActivity, source.path) ?: return@launch
+                        playUrl(streamUrl, profileKey = source.path, title = source.path.substringAfterLast('/'))
+                        requestUiPanelHidden()
+                    }
+                } else {
+                    playFile(source.path, source.sizeBytes)
+                }
+            }
+            is PlaybackSource.Smb -> playSmb(source.server, source.path, source.sizeBytes)
+            is PlaybackSource.Ftp -> playFtp(source.server, source.path, source.sizeBytes)
+            is PlaybackSource.Sftp -> playSftp(source.server, source.path, source.sizeBytes)
+            is PlaybackSource.Nfs -> playNfs(source.server, source.path, source.sizeBytes)
+            is PlaybackSource.Webdav -> playWebdav(source.server, source.path, source.sizeBytes)
+            is PlaybackSource.Dlna -> playDlna(source.server, source.title, source.url, source.sizeBytes)
+            is PlaybackSource.Http -> playUrl(source.url)
+        }
+    }
 
     fun toggleRandomSkip(): Boolean {
         isRandomSkipEnabled = !isRandomSkipEnabled
@@ -2074,8 +2186,10 @@ class VRActivity : NativeActivity() {
     fun setFolderSkipQueue(
         playActions: List<() -> Unit>,
         currentIndex: Int,
+        sources: List<PlaybackSource> = emptyList(),
     ) {
         folderSkipActions = playActions
+        folderPlaybackSources = sources
         folderSkipIndex = currentIndex
         randomSkipDeck.reset(playActions.size, currentIndex)
     }
@@ -2710,6 +2824,14 @@ class VRActivity : NativeActivity() {
     )
 
     external fun nativeSetFullStatsActive(active: Boolean)
+
+    external fun nativeSetGridModeActive(active: Boolean)
+
+    external fun nativeGridProxyRegister(uriBytes: ByteArray): String?
+
+    external fun nativeGridProxyUnregister(url: String)
+
+    external fun nativeGridProxyClearAll()
 
     external fun nativeSetUiPanelGeometry(
         radius: Float,

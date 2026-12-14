@@ -121,6 +121,7 @@ class VRPresentation(
 
     private lateinit var rootContainer: FrameLayout
     private lateinit var canvasLayout: LinearLayout
+    private var gridOverlayView: com.tucavr.grid.VRGridOverlayView? = null
     private val activeOverlays = mutableListOf<android.view.View>()
     private lateinit var navContainer: FrameLayout
     private lateinit var contentContainer: FrameLayout
@@ -1325,6 +1326,50 @@ class VRPresentation(
             return parent
         }
         return null
+    }
+
+    fun showGridOverlay(
+        sources: List<com.tucavr.navigation.PlaybackSource>,
+        config: com.tucavr.grid.GridConfig,
+    ) {
+        if (!::rootContainer.isInitialized) return
+        if (::canvasLayout.isInitialized) {
+            canvasLayout.visibility = android.view.View.GONE
+        }
+        val overlay =
+            gridOverlayView ?: com.tucavr.grid.VRGridOverlayView(uiContext, activity).also {
+                gridOverlayView = it
+                rootContainer.addView(
+                    it,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+            }
+        overlay.visibility = android.view.View.VISIBLE
+        overlay.bringToFront()
+        overlay.startGrid(sources, config)
+    }
+
+    fun updateGridConfig(config: com.tucavr.grid.GridConfig) {
+        gridOverlayView?.updateConfig(config)
+    }
+
+    fun seekHoveredGridTile(deltaMs: Long) {
+        gridOverlayView?.seekHoveredTileBy(deltaMs)
+    }
+
+    fun hideGridOverlay() {
+        gridOverlayView?.let { overlay ->
+            overlay.stopGrid()
+            overlay.visibility = android.view.View.GONE
+            rootContainer.removeView(overlay)
+        }
+        gridOverlayView = null
+        if (::canvasLayout.isInitialized && introController?.isIntroActive != true) {
+            canvasLayout.visibility = android.view.View.VISIBLE
+        }
     }
 
     private fun findAnyScrollableView(parent: android.view.View): android.view.View? {

@@ -387,7 +387,7 @@ class LocalFilesScreen(
                 currentConfig.ascending,
             )
         val currentIdx = playableVideos.indexOfFirst { it.path == entry.path }
-        if (playableVideos.size > 1 && currentIdx >= 0) {
+        if (playableVideos.isNotEmpty() && currentIdx >= 0) {
             val actions: List<() -> Unit> =
                 playableVideos.map { videoEntry ->
                     {
@@ -403,7 +403,8 @@ class LocalFilesScreen(
                         Unit
                     }
                 }
-            activity.setFolderSkipQueue(actions, currentIdx)
+            val sources = playableVideos.map { PlaybackSource.LocalFile(it.path, it.sizeBytes) }
+            activity.setFolderSkipQueue(actions, currentIdx, sources)
         }
     }
 

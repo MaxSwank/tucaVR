@@ -443,6 +443,7 @@ std::atomic<bool> g_browserActive{false};
 std::atomic<bool> g_modalDocked{false};
 std::atomic<float> g_modalDockedAzimuth{38.0f};
 std::atomic<bool> g_statsFullActive{false};
+std::atomic<bool> g_gridModeActive{false};
 
 // Dynamic cylindrical UI geometry & input options (#100)
 std::atomic<float> g_uiCylinderRadius{vrplayer::kUiCylinderRadius};
@@ -510,6 +511,7 @@ void ResetGlobalState() {
     g_modalDocked.store(false);
     g_modalDockedAzimuth.store(38.0f);
     g_statsFullActive.store(false);
+    g_gridModeActive.store(false);
 
     g_photoDirty.store(false);
     g_photoActive.store(false);
@@ -1192,6 +1194,13 @@ struct AppState {
     bool modalDocked = false;
     float modalDockedAzimuth = 38.0f;
     bool statsFullActive = false;
+    bool gridModeActive = false;
+    bool prevGridModeActive = false;
+    XrVector3f gridUiOffset = {0.0f, 0.0f, 0.0f};
+    bool isGridDragging = false;
+    float gridGrabDistance = 1.6f;
+    XrVector3f gridGrabOffsetBase = {0.0f, 0.0f, 0.0f};
+    float prevGridStickX = 0.0f;
     float uiCylinderRadius = vrplayer::kUiCylinderRadius;
     float uiCylinderCentralAngle = vrplayer::kUiCylinderCentralAngle;
     bool byButtonAsBack = true;

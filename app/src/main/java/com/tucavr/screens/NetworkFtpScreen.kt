@@ -398,10 +398,12 @@ class NetworkFtpScreen(
                             currentConfig.ascending,
                         )
                     val idx = videos.indexOfFirst { it.path == entry.path }
-                    if (videos.size > 1 && idx >= 0) {
+                    if (videos.isNotEmpty() && idx >= 0) {
+                        val sources = videos.map { v -> PlaybackSource.Ftp(server, v.path, v.sizeBytes) }
                         activity.setFolderSkipQueue(
-                            videos.map { v -> { onPlay(PlaybackSource.Ftp(server, v.path, v.sizeBytes)) } },
+                            sources.map { src -> { onPlay(src) } },
                             idx,
+                            sources,
                         )
                     }
                     onPlay(PlaybackSource.Ftp(server, entry.path, entry.sizeBytes))
@@ -419,10 +421,12 @@ class NetworkFtpScreen(
                                     currentConfig.ascending,
                                 )
                             val idx = videos.indexOfFirst { it.path == entry.path }
-                            if (videos.size > 1 && idx >= 0) {
+                            if (videos.isNotEmpty() && idx >= 0) {
+                                val sources = videos.map { v -> PlaybackSource.Ftp(server, v.path, v.sizeBytes) }
                                 activity.setFolderSkipQueue(
-                                    videos.map { v -> { onPlay(PlaybackSource.Ftp(server, v.path, v.sizeBytes)) } },
+                                    sources.map { src -> { onPlay(src) } },
                                     idx,
+                                    sources,
                                 )
                             }
                             activity.playFtp(server, entry.path, entry.sizeBytes, resumeAtMs)

@@ -19,6 +19,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import com.tucavr.designsystem.AudioTrackModal
 import com.tucavr.designsystem.ColorAdjustModal
+import com.tucavr.designsystem.GridSettingsModal
 import com.tucavr.designsystem.EnvironmentSelectorModal
 import com.tucavr.designsystem.PlaylistModal
 import com.tucavr.designsystem.ScreenFormatModal
@@ -78,6 +79,7 @@ class VRControlsPresentation(
     private lateinit var btnScreen: VoidIconButton
     private lateinit var btnEnvironment: VoidIconButton
     private lateinit var btnColorPalette: VoidIconButton
+    private lateinit var btnGridMode: VoidIconButton
     private lateinit var btnSubtitles: VoidIconButton
     private lateinit var btnAudio: VoidIconButton
     private lateinit var btnSpeed: TextView
@@ -182,6 +184,7 @@ class VRControlsPresentation(
                 ControlsMenuType.SCREEN -> createScreenModal()
                 ControlsMenuType.ENVIRONMENT -> createEnvironmentModal()
                 ControlsMenuType.COLOR -> createColorModal()
+                ControlsMenuType.GRID -> createGridModal()
                 ControlsMenuType.SUBTITLES -> createSubtitlesModal()
                 ControlsMenuType.AUDIO -> createAudioModal()
                 ControlsMenuType.SPEED -> createSpeedModal()
@@ -213,6 +216,14 @@ class VRControlsPresentation(
         }
         if (::btnColorPalette.isInitialized) {
             btnColorPalette.style = if (activeType == ControlsMenuType.COLOR) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY
+        }
+        if (::btnGridMode.isInitialized) {
+            btnGridMode.style =
+                if (activeType == ControlsMenuType.GRID || activity.isGridModeActive) {
+                    VoidButtonStyle.ACTIVE
+                } else {
+                    VoidButtonStyle.SECONDARY
+                }
         }
         if (::btnQueue.isInitialized) {
             btnQueue.style = if (activeType == ControlsMenuType.PLAYLIST) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY
@@ -443,6 +454,29 @@ class VRControlsPresentation(
             },
             onDismiss = { dismissOpenPopup() },
         )
+
+    private fun createGridModal(): View =
+        GridSettingsModal(
+            context = uiContext,
+            initialConfig = activity.gridConfig,
+            onConfigChanged = { cfg -> activity.updateGridConfig(cfg) },
+            onExitGrid = {
+                dismissOpenPopup()
+                activity.exitGridMode()
+            },
+            onDismiss = { dismissOpenPopup() },
+        )
+
+    fun syncGridModeState(active: Boolean) {
+        if (::btnGridMode.isInitialized) {
+            btnGridMode.style =
+                if (active || popupCoordinator.activeMenu == ControlsMenuType.GRID) {
+                    VoidButtonStyle.ACTIVE
+                } else {
+                    VoidButtonStyle.SECONDARY
+                }
+        }
+    }
 
     private fun createFormat3dModal(): View {
         val currentSource = activity.currentPlaybackSource
@@ -1466,6 +1500,30 @@ class VRControlsPresentation(
                 setOnClickListener { toggleMenu(ControlsMenuType.COLOR) }
             }
         leftGroup.addView(btnColorPalette)
+
+        btnGridMode =
+            VoidIconButton(
+                uiContext,
+                R.drawable.icon_grid,
+                VoidButtonStyle.SECONDARY,
+                isCircular = true,
+                isTransparent = true,
+            ).apply {
+                minimumWidth = secondaryIconPx
+                minimumHeight = secondaryIconPx
+                layoutParams =
+                    LinearLayout.LayoutParams(secondaryIconPx, secondaryIconPx).apply {
+                        leftMargin = VoidTheme.dpToPx(uiContext, 10f)
+                    }
+                contentDescription = uiContext.getString(R.string.player_btn_grid)
+                setOnClickListener {
+                    if (!activity.isGridModeActive) {
+                        activity.enterGridMode()
+                    }
+                    toggleMenu(ControlsMenuType.GRID)
+                }
+            }
+        leftGroup.addView(btnGridMode)
 
         btnQueue =
             VoidIconButton(

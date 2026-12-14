@@ -398,10 +398,12 @@ class NetworkNfsScreen(
                             currentConfig.ascending,
                         )
                     val idx = videos.indexOfFirst { it.path == entry.path }
-                    if (videos.size > 1 && idx >= 0) {
+                    if (videos.isNotEmpty() && idx >= 0) {
+                        val sources = videos.map { v -> PlaybackSource.Nfs(server, v.path, v.sizeBytes) }
                         activity.setFolderSkipQueue(
-                            videos.map { v -> { onPlay(PlaybackSource.Nfs(server, v.path, v.sizeBytes)) } },
+                            sources.map { src -> { onPlay(src) } },
                             idx,
+                            sources,
                         )
                     }
                     onPlay(PlaybackSource.Nfs(server, entry.path, entry.sizeBytes))
@@ -419,10 +421,12 @@ class NetworkNfsScreen(
                                     currentConfig.ascending,
                                 )
                             val idx = videos.indexOfFirst { it.path == entry.path }
-                            if (videos.size > 1 && idx >= 0) {
+                            if (videos.isNotEmpty() && idx >= 0) {
+                                val sources = videos.map { v -> PlaybackSource.Nfs(server, v.path, v.sizeBytes) }
                                 activity.setFolderSkipQueue(
-                                    videos.map { v -> { onPlay(PlaybackSource.Nfs(server, v.path, v.sizeBytes)) } },
+                                    sources.map { src -> { onPlay(src) } },
                                     idx,
+                                    sources,
                                 )
                             }
                             activity.playNfs(server, entry.path, entry.sizeBytes, resumeAtMs)
