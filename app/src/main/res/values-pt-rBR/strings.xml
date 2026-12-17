@@ -999,4 +999,9 @@
     <string name="grid_exit_button">Sair da Grade</string>
     <string name="grid_tile_loading">Carregando…</string>
     <string name="grid_tile_decoder_limit">Limite do decodificador</string>
+    <string name="color_presets_title">Predefinições</string>
+    <string name="color_presets_add">+ Salvar</string>
+    <string name="color_presets_name_hint">Nome da predefinição…</string>
+    <string name="color_presets_save_confirm">Salvar</string>
+    <string name="color_presets_empty">Nenhuma predefinição salva</string>
 </resources>

@@ -10201,6 +10201,7 @@ void UpdateVideoFrame(AppState& state) {
         state.videoJitterMs = 0.0f;
         state.controlsAlpha = 0.0f;
         state.controlsIdleTime = kUiAutoHideSeconds;
+        state.controlsExplicitlyDismissed = true;
         ClearVideoImageCache(state);
         state.lastAspectVideoWidth = 0;
         state.lastAspectVideoHeight = 0;

@@ -1888,6 +1888,7 @@ class VRActivity : NativeActivity() {
         }
 
     private val videoProfileStore by lazy { com.tucavr.history.VideoProfileStore(this) }
+    val colorPresetStore by lazy { com.tucavr.history.ColorPresetStore(this) }
     private val globalVolumePrefs by lazy { getSharedPreferences("tucavr_global_prefs", MODE_PRIVATE) }
 
     fun getGlobalVolume(): Float = globalVolumePrefs.getFloat("global_volume", 1.0f).coerceIn(0.0f, 1.0f)

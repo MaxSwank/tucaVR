@@ -1011,4 +1011,9 @@
     <string name="grid_exit_button">Exit Grid</string>
     <string name="grid_tile_loading">Loading…</string>
     <string name="grid_tile_decoder_limit">Decoder limit</string>
+    <string name="color_presets_title">Presets</string>
+    <string name="color_presets_add">+ Save</string>
+    <string name="color_presets_name_hint">Preset name…</string>
+    <string name="color_presets_save_confirm">Save</string>
+    <string name="color_presets_empty">No saved presets</string>
 </resources>

@@ -1219,7 +1219,9 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
         const bool canUseTriggerScreenGesture =
             (dispatchHitPanel == 0) && !state.isTouchDown && !keyboardActive && !state.bothHandsPinching &&
             state.hasRay && (!state.isScreenGrabbed || state.isTriggerDraggingScreen);
-        const bool canDragWithTrigger = screenActive;
+        // On Touch Plus controllers, dragging requires holding BOTH Trigger + Secondary (Grip),
+        // handled in the controller grab block below; keep single-hand pinch drag for Hand Tracking.
+        const bool canDragWithTrigger = screenActive && state.handTrackingActive;
         const vrplayer::TriggerGestureResult trigGesture = vrplayer::UpdateTriggerScreenGesture(
             state.triggerScreenGesture,
             currTrigger,
@@ -1242,9 +1244,24 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
                     state.controlsExplicitlyDismissed = true;
                     state.dismissRayDir = state.lastRayDir;
                 } else if (vrplayer::ControlsMayShow(state.hasActiveMedia || state.gridModeActive, state.browserActive, state.statsFullActive)) {
-                    state.controlsIdleTime = 0.0f;
-                    state.controlsAlpha = 1.0f;
-                    state.controlsExplicitlyDismissed = false;
+                    // Only summon the hidden black menu on Trigger click when aiming in a generous
+                    // lower-center zone around where the controls bar lives (1.45x wider, 2.0x taller).
+                    float summonU = 0.0f, summonV = 0.0f;
+                    const bool aimingControlsSummonZone = state.hasRay && (
+                        rayHitsCylinder(
+                            scene.controlsModelNoScale,
+                            kControlsCylinderRadius,
+                            kControlsCylinderCentralAngle * 1.45f,
+                            ((float)kControlsTexWidth / (float)kControlsTexHeight) * 0.50f,
+                            summonU,
+                            summonV,
+                            state.lastRayOrigin,
+                            state.lastRayDir) > 0.0f);
+                    if (aimingControlsSummonZone) {
+                        state.controlsIdleTime = 0.0f;
+                        state.controlsAlpha = 1.0f;
+                        state.controlsExplicitlyDismissed = false;
+                    }
                 }
             } else {
                 const bool uiVis = (state.uiAlpha > 0.05f) || (state.uiIdleTime < kUiAutoHideSeconds);
@@ -1795,17 +1812,37 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
                 FireHaptic(state, activeHapticPath, 0.2f, 15000000 /* 15ms */);
             }
 
-            // - Trigger hold & move on screen -> drag screen (handled via state.isTriggerDraggingScreen)
-            // - Grip hold on screen -> drag screen (+ stick up/down zooms, left/right pushes/pulls)
-            // - Grip + Trigger on screen -> direct Z/Y fine adjustment
-            bool isAimingScreen = screenActive && (currentHitPanel == 0 && tScreen > 0.0f && !state.modalActive && !IsSphereMode(state.screenMode));
-            bool directAdjustCombo = screenActive && gripHeld && currTrigger && (currentHitPanel == 0) && !state.modalActive && !state.isTriggerDraggingScreen;
+            // - Video drag requires holding BOTH Trigger + Secondary (Grip) and moving the controller
+            //   (works uniformly for Flat 2D, VR180, Fisheye, and Full Passthrough Alpha videos).
+            const bool screenDragCombo =
+                screenActive && !state.gridModeActive && currTrigger && gripHeld &&
+                (currentHitPanel == 0 || state.isScreenGrabbed) && !state.modalActive;
+            const bool directAdjustCombo = false;
 
             bool isAimingBrowser = (currentHitPanel == 4 && tBrowser > 0.0f && !state.modalActive);
             bool directBrowserCombo = gripHeld && currTrigger && (currentHitPanel == 4 || state.isBrowserGrabbed) && !state.modalActive;
 
-            if (state.isTriggerDraggingScreen && screenActive) {
-                state.isScreenGrabbed = true;
+            if (screenDragCombo) {
+                if (!state.isScreenGrabbed) {
+                    state.isScreenGrabbed = true;
+                    state.prevDragRayDir = state.lastRayDir;
+                    if (!IsSphereMode(state.screenMode)) {
+                        const float fallbackDist = state.hasRay
+                            ? Vec3Length(Vec3Sub(scene.screenCenter, state.lastRayOrigin))
+                            : 2.4f;
+                        const float rawDist = (tScreen > 0.0f) ? tScreen : fallbackDist;
+                        state.grabDistance = std::max(0.8f, std::min(rawDist, 8.0f));
+                        if (state.hasRay) {
+                            const XrVector3f hitWorld = Vec3Add(state.lastRayOrigin, Vec3Scale(state.lastRayDir, state.grabDistance));
+                            const XrVector3f hitBase = vrplayer::WorldPointToBase(hitWorld, sceneAnchor, state.sceneOrientationMatrix);
+                            state.screenGrabOffsetBase = Vec3Sub(state.screenPosition, hitBase);
+                        } else {
+                            state.screenGrabOffsetBase = {0.0f, 0.0f, 0.0f};
+                        }
+                    }
+                    FireHaptic(state, activeHapticPath, 0.4f, 20000000 /* 20ms */);
+                }
+
                 if (IsSphereMode(state.screenMode)) {
                     if (sy != 0.0f) {
                         state.videoSphereZoom = std::clamp(
@@ -1838,63 +1875,6 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
                         state.screenScaleX = fit.x;
                         state.screenScaleY = fit.y;
                     }
-                    if (state.hasRay) {
-                        XrVector3f targetWorld = Vec3Add(state.lastRayOrigin, Vec3Scale(state.lastRayDir, state.grabDistance));
-                        XrVector3f targetBase = vrplayer::WorldPointToBase(targetWorld, sceneAnchor, state.sceneOrientationMatrix);
-                        state.screenPosition = Vec3Add(targetBase, state.screenGrabOffsetBase);
-                        state.screenPosition.z = std::min(-0.8f, std::max(state.screenPosition.z, -10.0f));
-                        state.screenPosition.y = std::max(0.3f, std::min(state.screenPosition.y, 3.5f));
-                        state.screenPosition.x = std::max(-4.0f, std::min(state.screenPosition.x, 4.0f));
-                    }
-                }
-            } else if (directAdjustCombo) {
-                state.isScreenGrabbed = false;
-                if (!s_prevDirectAdjustActive) {
-                    FireHaptic(state, activeHapticPath, 0.4f, 25000000 /* 25ms */);
-                }
-                if (sy != 0.0f || sx != 0.0f) {
-                    const float kMoveSpeedMetersPerSec = 1.5f;
-                    state.screenPosition.z -= sy * kMoveSpeedMetersPerSec * dt;
-                    state.screenPosition.y += sx * kMoveSpeedMetersPerSec * dt;
-                    state.screenPosition.z = std::min(-0.8f, std::max(state.screenPosition.z, -10.0f));
-                    state.screenPosition.y = std::max(0.3f, std::min(state.screenPosition.y, 3.5f));
-                    state.screenPosition.x = std::max(-4.0f, std::min(state.screenPosition.x, 4.0f));
-                }
-            } else if (screenActive && gripHeld && !IsSphereMode(state.screenMode) && (state.isScreenGrabbed || isAimingScreen)) {
-                if (!state.isScreenGrabbed && isAimingScreen) {
-                    state.isScreenGrabbed = true;
-                    state.grabDistance = std::max(0.8f, std::min(tScreen, 8.0f));
-                    if (state.hasRay) {
-                        const XrVector3f hitWorld = Vec3Add(state.lastRayOrigin, Vec3Scale(state.lastRayDir, state.grabDistance));
-                        const XrVector3f hitBase = vrplayer::WorldPointToBase(hitWorld, sceneAnchor, state.sceneOrientationMatrix);
-                        state.screenGrabOffsetBase = Vec3Sub(state.screenPosition, hitBase);
-                    } else {
-                        state.screenGrabOffsetBase = {0.0f, 0.0f, 0.0f};
-                    }
-                    FireHaptic(state, activeHapticPath, 0.4f, 20000000 /* 20ms */);
-                }
-
-                if (state.isScreenGrabbed) {
-                    if (sy != 0.0f) {
-                        const float currentBound =
-                            state.userCustomScreenScale ? state.userScreenBoundWidth : state.baseScaleX;
-                        float newWidth = std::clamp(
-                            currentBound + sy * vrplayer::kZoomSpeedMetersPerSec * dt,
-                            vrplayer::kMinScreenBoundWidth,
-                            vrplayer::kMaxScreenBoundWidth);
-                        state.userScreenBoundWidth = newWidth;
-                        state.userCustomScreenScale = true;
-                        const auto fit = ComputeScreenFit(state, CurrentScreenContentAspect(state));
-                        state.screenScaleX = fit.x;
-                        state.screenScaleY = fit.y;
-                    }
-
-                    if (sx != 0.0f) {
-                        const float kPushPullSpeed = 1.5f;
-                        state.grabDistance -= sx * kPushPullSpeed * dt;
-                        state.grabDistance = std::max(0.8f, std::min(state.grabDistance, 8.0f));
-                    }
-
                     if (state.hasRay) {
                         XrVector3f targetWorld = Vec3Add(state.lastRayOrigin, Vec3Scale(state.lastRayDir, state.grabDistance));
                         XrVector3f targetBase = vrplayer::WorldPointToBase(targetWorld, sceneAnchor, state.sceneOrientationMatrix);
@@ -2092,6 +2072,10 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
             LOGI("Input: Track skip triggered (delta=%d, gripL=%d, gripR=%d, secTrig=%d)",
                  stickRes.trackSkipDelta, (int)stickIn.leftGripHeld, (int)stickIn.rightGripHeld,
                  (int)stickIn.secondaryTriggerHeld);
+            // Keep the black player menu hidden when skipping tracks.
+            state.controlsExplicitlyDismissed = true;
+            state.controlsIdleTime = kUiAutoHideSeconds;
+            state.controlsAlpha = 0.0f;
             NotifySkipTrack(state, stickRes.trackSkipDelta);
             FireHaptic(state, activeHapticPath, 0.45f, 25000000 /* 25ms */);
         }

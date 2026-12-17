@@ -8,15 +8,20 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.graphics.drawable.GradientDrawable
+import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import com.tucavr.R
+import com.tucavr.history.ColorPreset
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -54,6 +59,11 @@ class ColorAdjustModal(
     private val onReset: () -> Unit,
     private val onToggleOriginal: (showOriginal: Boolean) -> Unit,
     private val onDismiss: () -> Unit,
+    initialPresets: List<ColorPreset> = emptyList(),
+    private val onSavePreset: (ColorPreset) -> List<ColorPreset> = { emptyList() },
+    private val onDeletePreset: (String) -> List<ColorPreset> = { emptyList() },
+    private val onShowKeyboard: (KeyboardBinding) -> Unit = {},
+    private val onHideKeyboard: () -> Unit = {},
 ) : FrameLayout(context) {
     private var brightness: Float = initialBrightness.coerceIn(-0.5f, 0.5f)
     private var contrast: Float = initialContrast.coerceIn(0.5f, 1.5f)
@@ -75,6 +85,10 @@ class ColorAdjustModal(
     private lateinit var colorWheel: ColorWheelView
     private lateinit var colorSwatch: View
     private lateinit var wheelReadout: TextView
+    private lateinit var presetsChipsRow: LinearLayout
+    private lateinit var savePresetRow: LinearLayout
+    private lateinit var presetNameInput: EditText
+    private var presets: List<ColorPreset> = initialPresets
 
     private var suppressCallbacks = false
 
@@ -84,15 +98,16 @@ class ColorAdjustModal(
         isClickable = true
         setOnClickListener { dismissRestoringAdjusted() }
 
-        // Positioned off to the right edge so the center of the video stays unobstructed.
-        val panelWidth = VoidTheme.dpToPx(context, 640f)
+        // Positioned flush against the right edge with a compact width so the center of the video
+        // stays wide open while adjusting colors.
+        val panelWidth = VoidTheme.dpToPx(context, 520f)
         val panel =
             LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams =
                     LayoutParams(panelWidth, LayoutParams.WRAP_CONTENT).apply {
                         gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                        rightMargin = VoidTheme.dpToPx(context, 16f)
+                        rightMargin = 0
                     }
                 background =
                     GradientDrawable().apply {
@@ -352,9 +367,324 @@ class ColorAdjustModal(
 
         body.addView(wheelCol)
         panel.addView(body)
+
+        // ---- Color Presets Section ----
+        val presetsDivider =
+            View(context).apply {
+                setBackgroundColor(VoidTheme.colorBorder)
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        VoidTheme.dpToPx(context, 1f),
+                    ).apply {
+                        topMargin = VoidTheme.dpToPx(context, 12f)
+                        bottomMargin = VoidTheme.dpToPx(context, 10f)
+                    }
+            }
+        panel.addView(presetsDivider)
+
+        val presetsHeader =
+            LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        bottomMargin = VoidTheme.dpToPx(context, 8f)
+                    }
+            }
+        val presetsTitle =
+            TextView(context).apply {
+                text = context.getString(R.string.color_presets_title)
+                typeface = VoidTheme.typefaceBody
+                textSize = 16f
+                setTextColor(VoidTheme.colorTextSecondary)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+        presetsHeader.addView(presetsTitle)
+
+        val addPresetBtn =
+            TextView(context).apply {
+                text = context.getString(R.string.color_presets_add)
+                typeface = VoidTheme.typefaceBody
+                textSize = 15f
+                setTextColor(VoidTheme.colorAccent)
+                setPadding(
+                    VoidTheme.dpToPx(context, 12f),
+                    VoidTheme.dpToPx(context, 5f),
+                    VoidTheme.dpToPx(context, 12f),
+                    VoidTheme.dpToPx(context, 5f),
+                )
+                background =
+                    GradientDrawable().apply {
+                        setColor(Color.parseColor("#2238BDF8"))
+                        cornerRadius = VoidTheme.dp(context, 8f)
+                        setStroke(VoidTheme.dpToPx(context, 1f), VoidTheme.colorAccent)
+                    }
+                setOnClickListener { openSavePresetRow() }
+            }
+        presetsHeader.addView(addPresetBtn)
+        panel.addView(presetsHeader)
+
+        // Inline name input row (shown when "+ Save" is clicked)
+        savePresetRow =
+            LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                visibility = View.GONE
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        bottomMargin = VoidTheme.dpToPx(context, 10f)
+                    }
+            }
+
+        presetNameInput =
+            EditText(context).apply {
+                hint = context.getString(R.string.color_presets_name_hint)
+                setHintTextColor(VoidTheme.colorTextSecondary)
+                setTextColor(VoidTheme.colorText)
+                textSize = 15f
+                isSingleLine = true
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+                imeOptions = EditorInfo.IME_ACTION_DONE
+                setPadding(
+                    VoidTheme.dpToPx(context, 12f),
+                    VoidTheme.dpToPx(context, 8f),
+                    VoidTheme.dpToPx(context, 12f),
+                    VoidTheme.dpToPx(context, 8f),
+                )
+                background =
+                    GradientDrawable().apply {
+                        setColor(Color.parseColor("#FF101016"))
+                        cornerRadius = VoidTheme.dp(context, 8f)
+                        setStroke(VoidTheme.dpToPx(context, 1f), VoidTheme.colorAccent)
+                    }
+                layoutParams =
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        rightMargin = VoidTheme.dpToPx(context, 8f)
+                    }
+                setOnClickListener { onShowKeyboard(presetNameBinding) }
+            }
+        savePresetRow.addView(presetNameInput)
+
+        val confirmSaveBtn =
+            TextView(context).apply {
+                text = context.getString(R.string.color_presets_save_confirm)
+                typeface = VoidTheme.typefaceBody
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                setPadding(
+                    VoidTheme.dpToPx(context, 14f),
+                    VoidTheme.dpToPx(context, 8f),
+                    VoidTheme.dpToPx(context, 14f),
+                    VoidTheme.dpToPx(context, 8f),
+                )
+                background =
+                    GradientDrawable().apply {
+                        setColor(Color.parseColor("#FF2563EB"))
+                        cornerRadius = VoidTheme.dp(context, 8f)
+                    }
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        rightMargin = VoidTheme.dpToPx(context, 6f)
+                    }
+                setOnClickListener { commitSavePreset() }
+            }
+        savePresetRow.addView(confirmSaveBtn)
+
+        val cancelSaveBtn =
+            TextView(context).apply {
+                text = "✕"
+                textSize = 15f
+                setTextColor(VoidTheme.colorTextSecondary)
+                gravity = Gravity.CENTER
+                setPadding(
+                    VoidTheme.dpToPx(context, 10f),
+                    VoidTheme.dpToPx(context, 8f),
+                    VoidTheme.dpToPx(context, 10f),
+                    VoidTheme.dpToPx(context, 8f),
+                )
+                background =
+                    GradientDrawable().apply {
+                        setColor(Color.parseColor("#26FFFFFF"))
+                        cornerRadius = VoidTheme.dp(context, 8f)
+                    }
+                setOnClickListener { closeSavePresetRow() }
+            }
+        savePresetRow.addView(cancelSaveBtn)
+        panel.addView(savePresetRow)
+
+        val presetsScroll =
+            HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    )
+            }
+        presetsChipsRow =
+            LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+        presetsScroll.addView(presetsChipsRow)
+        panel.addView(presetsScroll)
+
+        renderPresetChips()
+
         addView(panel)
 
         updateWheelReadout()
+    }
+
+    private val presetNameBinding =
+        object : KeyboardBinding {
+            override val inputType: Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            override val imeOptions: Int = EditorInfo.IME_ACTION_DONE
+
+            override fun currentText(): CharSequence = presetNameInput.text ?: ""
+
+            override fun onKeyboardText(
+                text: CharSequence,
+                selection: Int,
+            ) {
+                presetNameInput.setText(text)
+                val safeSel = selection.coerceIn(0, text.length)
+                presetNameInput.setSelection(safeSel)
+            }
+
+            override fun onImeAction(actionId: Int) {
+                if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_NULL) {
+                    commitSavePreset()
+                }
+            }
+        }
+
+    private fun openSavePresetRow() {
+        presetNameInput.setText("")
+        savePresetRow.visibility = View.VISIBLE
+        onShowKeyboard(presetNameBinding)
+    }
+
+    private fun closeSavePresetRow() {
+        savePresetRow.visibility = View.GONE
+        onHideKeyboard()
+    }
+
+    private fun commitSavePreset() {
+        val rawName = presetNameInput.text?.toString()?.trim().orEmpty()
+        val finalName = if (rawName.isNotEmpty()) rawName else "Preset ${presets.size + 1}"
+        val preset =
+            ColorPreset(
+                name = finalName,
+                brightness = brightness,
+                contrast = contrast,
+                saturation = saturation,
+                shadows = shadows,
+                tintHue = tintHue,
+                tintStrength = tintStrength,
+            )
+        presets = onSavePreset(preset)
+        closeSavePresetRow()
+        renderPresetChips()
+    }
+
+    private fun applyPreset(preset: ColorPreset) {
+        if (showingOriginal) {
+            showingOriginal = false
+            originalBtn.style = VoidButtonStyle.SECONDARY
+            onToggleOriginal(false)
+        }
+        syncValues(
+            newBrightness = preset.brightness,
+            newContrast = preset.contrast,
+            newSaturation = preset.saturation,
+            newShadows = preset.shadows,
+            newTintHue = preset.tintHue,
+            newTintStrength = preset.tintStrength,
+        )
+        emitChange()
+    }
+
+    private fun renderPresetChips() {
+        presetsChipsRow.removeAllViews()
+        if (presets.isEmpty()) {
+            val emptyView =
+                TextView(context).apply {
+                    text = context.getString(R.string.color_presets_empty)
+                    typeface = VoidTheme.typefaceBody
+                    textSize = 14f
+                    setTextColor(Color.parseColor("#66FFFFFF"))
+                    setPadding(0, VoidTheme.dpToPx(context, 4f), 0, VoidTheme.dpToPx(context, 4f))
+                }
+            presetsChipsRow.addView(emptyView)
+            return
+        }
+
+        for (preset in presets) {
+            val chip =
+                LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background =
+                        GradientDrawable().apply {
+                            setColor(Color.parseColor("#FF20202A"))
+                            cornerRadius = VoidTheme.dp(context, 10f)
+                            setStroke(VoidTheme.dpToPx(context, 1f), VoidTheme.colorBorder)
+                        }
+                    layoutParams =
+                        LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply {
+                            rightMargin = VoidTheme.dpToPx(context, 8f)
+                        }
+                }
+
+            val nameView =
+                TextView(context).apply {
+                    text = preset.name
+                    typeface = VoidTheme.typefaceBody
+                    textSize = 15f
+                    setTextColor(VoidTheme.colorText)
+                    setPadding(
+                        VoidTheme.dpToPx(context, 12f),
+                        VoidTheme.dpToPx(context, 7f),
+                        VoidTheme.dpToPx(context, 8f),
+                        VoidTheme.dpToPx(context, 7f),
+                    )
+                    setOnClickListener { applyPreset(preset) }
+                }
+            chip.addView(nameView)
+
+            val deleteBtn =
+                TextView(context).apply {
+                    text = "×"
+                    textSize = 16f
+                    setTextColor(VoidTheme.colorTextSecondary)
+                    setPadding(
+                        VoidTheme.dpToPx(context, 6f),
+                        VoidTheme.dpToPx(context, 7f),
+                        VoidTheme.dpToPx(context, 10f),
+                        VoidTheme.dpToPx(context, 7f),
+                    )
+                    setOnClickListener {
+                        presets = onDeletePreset(preset.name)
+                        renderPresetChips()
+                    }
+                }
+            chip.addView(deleteBtn)
+            presetsChipsRow.addView(chip)
+        }
     }
 
     private fun createSliderRow(

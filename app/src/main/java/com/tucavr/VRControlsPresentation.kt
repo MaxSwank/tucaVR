@@ -452,7 +452,15 @@ class VRControlsPresentation(
             onToggleOriginal = { showOriginal ->
                 activity.previewOriginalColors(showOriginal)
             },
-            onDismiss = { dismissOpenPopup() },
+            onDismiss = {
+                activity.hideNativeKeyboard()
+                dismissOpenPopup()
+            },
+            initialPresets = activity.colorPresetStore.list(),
+            onSavePreset = { preset -> activity.colorPresetStore.save(preset) },
+            onDeletePreset = { name -> activity.colorPresetStore.delete(name) },
+            onShowKeyboard = { binding -> activity.showNativeKeyboardFor(binding) },
+            onHideKeyboard = { activity.hideNativeKeyboard() },
         )
 
     private fun createGridModal(): View =

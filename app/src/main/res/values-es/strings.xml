@@ -1002,4 +1002,9 @@
     <string name="grid_exit_button">Salir de Cuadrícula</string>
     <string name="grid_tile_loading">Cargando…</string>
     <string name="grid_tile_decoder_limit">Límite de decodificador</string>
+    <string name="color_presets_title">Preajustes</string>
+    <string name="color_presets_add">+ Guardar</string>
+    <string name="color_presets_name_hint">Nombre del preajuste…</string>
+    <string name="color_presets_save_confirm">Guardar</string>
+    <string name="color_presets_empty">No hay preajustes guardados</string>
 </resources>
