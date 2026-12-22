@@ -2491,6 +2491,13 @@ class VRActivity : NativeActivity() {
                 } else {
                     val reason = result.exceptionOrNull()?.message ?: "Unknown error"
                     android.util.Log.e("VRActivity", "Failed to delete '$title': $reason", result.exceptionOrNull())
+                    runCatching {
+                        val logDir = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOCUMENTS), "tucaVR")
+                        logDir.mkdirs()
+                        java.io.File(logDir, "smb_delete_debug.log").appendText(
+                            "${java.util.Date()} | FAIL | $title | $source | $reason\n",
+                        )
+                    }
                     Toast.makeText(
                         this@VRActivity,
                         localizedContext().getString(R.string.player_delete_failed, reason),

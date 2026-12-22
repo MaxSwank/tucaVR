@@ -1537,12 +1537,18 @@ pub extern "C" fn smb_delete_file(
     }
     protocols::local_http_proxy::clear_global();
 
+    // `vrplayer-prefetch-io` reads 12.5 MB blocks (~2-3s each over Wi-Fi) and holds a clone of
+    // `SmbFileSource` until its in-flight block returns, so retry up to 6s (12 x 500ms) for
+    // Windows SMB to release `STATUS_SHARING_VIOLATION`.
     let mut last_err = String::new();
-    for attempt in 0..4u32 {
-        let wait_ms = if attempt == 0 { 100 } else { 250 };
+    for attempt in 0..12u32 {
+        let wait_ms = if attempt == 0 { 150 } else { 500 };
         std::thread::sleep(std::time::Duration::from_millis(wait_ms));
         match protocols::smb::delete_file(&target, &path) {
-            Ok(()) => return string_to_c_char("OK".to_string()),
+            Ok(()) => {
+                log::info!("smb_delete_file succeeded on attempt {} for '{}'", attempt + 1, path);
+                return string_to_c_char("OK".to_string());
+            }
             Err(e) => {
                 log::warn!("smb_delete_file attempt {} failed for '{}': {}", attempt + 1, path, e);
                 last_err = e;
