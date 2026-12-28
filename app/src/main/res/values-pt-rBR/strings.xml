@@ -989,6 +989,9 @@
     <string name="color_label_shadows">Sombras</string>
     <string name="color_label_wheel">Balanço de Branco</string>
     <string name="player_btn_grid">Modo Grade</string>
+    <string name="player_btn_mask_alpha">Alpha</string>
+    <string name="player_btn_mask_chroma">Chroma</string>
+    <string name="player_btn_mask_toggle_desc">Alternar Chroma / Packed Alpha</string>
     <string name="grid_modal_title">Modo Grade</string>
     <string name="grid_rows_label">Linhas:</string>
     <string name="grid_cols_label">Colunas:</string>

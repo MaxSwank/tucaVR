@@ -1001,6 +1001,9 @@
     <string name="color_label_shadows">Shadows</string>
     <string name="color_label_wheel">White Balance</string>
     <string name="player_btn_grid">Grid Mode</string>
+    <string name="player_btn_mask_alpha">Alpha</string>
+    <string name="player_btn_mask_chroma">Chroma</string>
+    <string name="player_btn_mask_toggle_desc">Toggle Chroma / Packed Alpha</string>
     <string name="grid_modal_title">Grid Mode</string>
     <string name="grid_rows_label">Rows:</string>
     <string name="grid_cols_label">Cols:</string>

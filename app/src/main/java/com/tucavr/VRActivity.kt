@@ -1782,10 +1782,16 @@ class VRActivity : NativeActivity() {
         // The browser and Full Stats would otherwise stay up over the video. A playlist advancing
         // on its own leaves them alone: the user is reading the page or watching the stats (#298).
         if (!queueDrivenStart && !browserDrivenStart) {
+            if (playlistQueueManager.currentPlaylist != null) {
+                playlistQueueManager.clearQueue()
+            }
             returnToBrowserOnPlaybackExit = false
             closeBrowserSession()
             runOnUiThread { dismissFullStats() }
         } else if (browserDrivenStart) {
+            if (playlistQueueManager.currentPlaylist != null) {
+                playlistQueueManager.clearQueue()
+            }
             runOnUiThread { dismissFullStats() }
         }
         // T7.6: informa o idioma ativo para a auto-selecao de faixa de
@@ -1843,31 +1849,79 @@ class VRActivity : NativeActivity() {
 
     private fun applyPassthroughMaskForSource(source: PlaybackSource) {
         val title = resolveSourceTitle(source)
-        if (PackedAlphaDetector.isPackedAlpha(title)) {
-            // Se o arquivo contiver convenção _alpha (DeoVR/HereSphere), ativa Packed Alpha (modo 2)
-            nativeSetChromaKeyMode(PassthroughMaskMode.PACKED_ALPHA.id)
-            nativeSetChromaKeySimilarity(FeatureFlags.getPackedAlphaOpacityMultiplier(this))
-            nativeSetChromaKeySmoothness(FeatureFlags.getPackedAlphaCutoff(this))
-            nativeSetChromaKeyColor(FeatureFlags.getPackedAlphaChoke(this))
-        } else {
-            // Vídeo padrão sem convenção packed alpha no nome:
-            // Só ativa máscara se o usuário tiver configurado Chroma Key (modo 1).
-            // Packed Alpha (modo 2) NUNCA é ativado automaticamente para vídeos normais,
-            // pois amostra as quinas/cunhas do vídeo e causaria artefatos visuais graves (cruz preta e distorção).
-            val userMode = FeatureFlags.getPassthroughMaskMode(this)
-            val effectiveMode =
-                if (userMode == PassthroughMaskMode.PACKED_ALPHA.id) {
-                    PassthroughMaskMode.OFF.id
-                } else {
-                    userMode
+        val savedOverride = activeVideoPassthroughMaskMode
+        val effectiveMode =
+            when {
+                savedOverride != null -> savedOverride
+                PackedAlphaDetector.isPackedAlpha(title) -> PassthroughMaskMode.PACKED_ALPHA.id
+                else -> {
+                    val userMode = FeatureFlags.getPassthroughMaskMode(this)
+                    if (userMode == PassthroughMaskMode.PACKED_ALPHA.id) {
+                        PassthroughMaskMode.OFF.id
+                    } else {
+                        userMode
+                    }
                 }
-            nativeSetChromaKeyMode(effectiveMode)
-            if (effectiveMode == PassthroughMaskMode.CHROMA_KEY.id) {
+            }
+        applyPassthroughMaskModeNative(effectiveMode)
+        syncPassthroughMaskToggleUi(effectiveMode, title)
+    }
+
+    private fun applyPassthroughMaskModeNative(mode: Int) {
+        nativeSetChromaKeyMode(mode)
+        when (mode) {
+            PassthroughMaskMode.PACKED_ALPHA.id -> {
+                nativeSetChromaKeySimilarity(FeatureFlags.getPackedAlphaOpacityMultiplier(this))
+                nativeSetChromaKeySmoothness(FeatureFlags.getPackedAlphaCutoff(this))
+                nativeSetChromaKeyColor(FeatureFlags.getPackedAlphaChoke(this))
+            }
+            PassthroughMaskMode.CHROMA_KEY.id -> {
                 nativeSetChromaKeyColor(FeatureFlags.getChromaKeyColor(this))
                 nativeSetChromaKeySimilarity(FeatureFlags.getChromaKeySimilarity(this))
                 nativeSetChromaKeySmoothness(FeatureFlags.getChromaKeySmoothness(this))
             }
         }
+    }
+
+    private fun shouldShowPassthroughMaskToggle(
+        effectiveMode: Int,
+        title: String,
+    ): Boolean =
+        effectiveMode == PassthroughMaskMode.PACKED_ALPHA.id ||
+            effectiveMode == PassthroughMaskMode.CHROMA_KEY.id ||
+            PackedAlphaDetector.isPackedAlpha(title) ||
+            title.contains("passthrough", ignoreCase = true) ||
+            FeatureFlags.isEnabled(this, FeatureFlags.Flag.PASSTHROUGH)
+
+    private fun syncPassthroughMaskToggleUi(
+        effectiveMode: Int = nativeGetChromaKeyMode(),
+        title: String = activeVideoProfileTitle,
+    ) {
+        controlsPresentation?.syncPassthroughMaskMode(
+            mode = effectiveMode,
+            visible = shouldShowPassthroughMaskToggle(effectiveMode, title),
+        )
+    }
+
+    fun onVideoPassthroughMaskModeChanged(mode: Int) {
+        val clamped = mode.coerceIn(0, 2)
+        activeVideoPassthroughMaskMode = clamped
+        applyPassthroughMaskModeNative(clamped)
+        syncPassthroughMaskToggleUi(clamped)
+        val key = activeVideoProfileKey ?: return
+        videoProfileStore.updatePassthroughMaskMode(key, activeVideoProfileTitle, clamped)
+    }
+
+    fun toggleChromaPackedAlphaMode(): Int {
+        val currentMode = nativeGetChromaKeyMode()
+        val nextMode =
+            if (currentMode == PassthroughMaskMode.PACKED_ALPHA.id) {
+                PassthroughMaskMode.CHROMA_KEY.id
+            } else {
+                PassthroughMaskMode.PACKED_ALPHA.id
+            }
+        onVideoPassthroughMaskModeChanged(nextMode)
+        return nextMode
     }
 
     fun isCurrentVideoPackedAlpha(): Boolean =
@@ -1913,6 +1967,8 @@ class VRActivity : NativeActivity() {
     var activeVideoTintHue: Float = 0.0f
         private set
     var activeVideoTintStrength: Float = 0.0f
+        private set
+    var activeVideoPassthroughMaskMode: Int? = null
         private set
     private var lastProfileSaveAtMs: Long = 0L
 
@@ -2014,6 +2070,7 @@ class VRActivity : NativeActivity() {
                 shadows = activeVideoShadows,
                 colorTintHue = activeVideoTintHue,
                 colorTintStrength = activeVideoTintStrength,
+                passthroughMaskMode = activeVideoPassthroughMaskMode,
                 updatedAtMs = now,
             )
         }
@@ -2037,6 +2094,7 @@ class VRActivity : NativeActivity() {
             shadows = activeVideoShadows,
             colorTintHue = activeVideoTintHue,
             colorTintStrength = activeVideoTintStrength,
+            passthroughMaskMode = activeVideoPassthroughMaskMode,
             updatedAtMs = now,
         )
     }
@@ -2064,6 +2122,7 @@ class VRActivity : NativeActivity() {
         activeVideoShadows = existingProfile?.shadows ?: 0.0f
         activeVideoTintHue = existingProfile?.colorTintHue ?: 0.0f
         activeVideoTintStrength = existingProfile?.colorTintStrength ?: 0.0f
+        activeVideoPassthroughMaskMode = existingProfile?.passthroughMaskMode
         lastMediaProgressCurrent = resolvedResumeMs / 1000f
         lastMediaProgressTotal = 0f
         lastProfileSaveAtMs = System.currentTimeMillis()
@@ -2213,13 +2272,55 @@ class VRActivity : NativeActivity() {
         }
     }
 
+    private fun sourceMatchesCurrent(candidate: PlaybackSource): Boolean {
+        val current = currentPlaybackSource
+        val activeKey = activeVideoProfileKey
+        if (current != null && candidate == current) return true
+        // USB videos store `PlaybackSource.LocalFile("usb://...")` in `folderPlaybackSources`
+        // while `currentPlaybackSource` is `PlaybackSource.Http("http://127.0.0.1:...")`
+        // and `activeVideoProfileKey` holds the `"usb://..."` path.
+        if (candidate is PlaybackSource.LocalFile && !activeKey.isNullOrBlank() && candidate.path == activeKey) {
+            return true
+        }
+        if (current != null && candidate.historyKey() == current.historyKey()) return true
+        return false
+    }
+
+    private fun syncFolderSkipIndexToCurrent(): Boolean {
+        if (folderSkipActions.isEmpty()) return false
+        if (folderPlaybackSources.size == folderSkipActions.size) {
+            val actualIdx = folderPlaybackSources.indexOfFirst { sourceMatchesCurrent(it) }
+            if (actualIdx >= 0) {
+                if (actualIdx != folderSkipIndex) {
+                    android.util.Log.i(
+                        "VRActivity",
+                        "skipTrack: resynced stale folderSkipIndex $folderSkipIndex -> $actualIdx",
+                    )
+                    folderSkipIndex = actualIdx
+                }
+                return true
+            }
+            // The active video is not part of the cached folder queue (e.g. launched from Home/Continue Watching).
+            // Clear the stale queue so skipTrack falls through to live sibling lookup for the active video.
+            android.util.Log.i(
+                "VRActivity",
+                "skipTrack: clearing stale folderSkipQueue (size=${folderSkipActions.size}) for currentSource=$currentPlaybackSource",
+            )
+            folderSkipActions = emptyList()
+            folderPlaybackSources = emptyList()
+            folderSkipIndex = -1
+            return false
+        }
+        return folderSkipIndex in folderSkipActions.indices
+    }
+
     fun skipTrack(delta: Int) {
         if (delta == 0) return
         flushActiveVideoProfile()
         android.util.Log.i(
             "VRActivity",
             "skipTrack(delta=$delta) playlist=${playlistQueueManager.currentPlaylist != null} " +
-                "folderQueueSize=${folderSkipActions.size} idx=$folderSkipIndex",
+                "folderQueueSize=${folderSkipActions.size} idx=$folderSkipIndex random=$isRandomSkipEnabled",
         )
         if (playlistQueueManager.currentPlaylist != null) {
             if (delta > 0) {
@@ -2229,9 +2330,21 @@ class VRActivity : NativeActivity() {
             }
             return
         }
-        if (folderSkipActions.size > 1 && folderSkipIndex in folderSkipActions.indices) {
-            val nextIdx = resolveNextSkipIndex(folderSkipIndex, folderSkipActions.size, delta)
+        if (syncFolderSkipIndexToCurrent() && folderSkipActions.size > 1 && folderSkipIndex in folderSkipActions.indices) {
+            val prevIdx = folderSkipIndex
+            var nextIdx = resolveNextSkipIndex(prevIdx, folderSkipActions.size, delta)
+            // Guard against ever reloading the exact same video (e.g. duplicate entries or stale index).
+            if (folderPlaybackSources.size == folderSkipActions.size &&
+                nextIdx in folderPlaybackSources.indices &&
+                sourceMatchesCurrent(folderPlaybackSources[nextIdx])
+            ) {
+                nextIdx = (nextIdx + if (delta >= 0) 1 else -1).mod(folderSkipActions.size)
+            }
             folderSkipIndex = nextIdx
+            android.util.Log.i(
+                "VRActivity",
+                "skipTrack: advancing folder queue $prevIdx -> $nextIdx (target=${folderPlaybackSources.getOrNull(nextIdx)})",
+            )
             folderSkipActions[nextIdx].invoke()
             return
         }
@@ -2298,12 +2411,13 @@ class VRActivity : NativeActivity() {
                 val idx = videos.indexOfFirst { it.first.trimStart('/') == normalizedPath }
                 if (idx < 0) return@Thread
                 val nextIdx = resolveNextSkipIndex(idx, videos.size, delta)
+                val sources = videos.map { (vPath, vSize) -> PlaybackSource.Smb(server, vPath, vSize) }
                 runOnUiThread {
                     val actions: List<() -> Unit> =
                         videos.map { (vPath, vSize) ->
                             { playSmb(server, vPath, vSize, null) }
                         }
-                    setFolderSkipQueue(actions, nextIdx)
+                    setFolderSkipQueue(actions, nextIdx, sources)
                     actions[nextIdx].invoke()
                 }
             }.start()
@@ -2760,9 +2874,13 @@ class VRActivity : NativeActivity() {
             activeVideoShadows = 0.0f
             activeVideoTintHue = 0.0f
             activeVideoTintStrength = 0.0f
+            activeVideoPassthroughMaskMode = null
             nativeSetColorAdjustments(0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f)
             controlsPresentation?.syncColorAdjustments(0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f)
             historyTracker.stopTracking()
+            folderSkipActions = emptyList()
+            folderPlaybackSources = emptyList()
+            folderSkipIndex = -1
             updateCurrentPlaybackSource(null)
             currentSessionId = null
             sessionStartRealtimeMs = 0L
@@ -3048,6 +3166,7 @@ class VRActivity : NativeActivity() {
         nativeSetPassthroughEnabled(enabled)
         runOnUiThread {
             controlsPresentation?.updatePassthroughState(enabled)
+            syncPassthroughMaskToggleUi()
         }
     }
 

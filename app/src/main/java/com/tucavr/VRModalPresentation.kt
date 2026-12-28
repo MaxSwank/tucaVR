@@ -375,22 +375,7 @@ class VRModalPresentation(
                 },
                 onMaskModeChanged = { mode ->
                     FeatureFlags.setPassthroughMaskMode(uiContext, mode)
-                    activity.nativeSetChromaKeyMode(mode)
-                    if (mode == 2) {
-                        val opacityMult = FeatureFlags.getPackedAlphaOpacityMultiplier(uiContext)
-                        val cutoff = FeatureFlags.getPackedAlphaCutoff(uiContext)
-                        val choke = FeatureFlags.getPackedAlphaChoke(uiContext)
-                        activity.nativeSetChromaKeySimilarity(opacityMult)
-                        activity.nativeSetChromaKeySmoothness(cutoff)
-                        activity.nativeSetChromaKeyColor(choke)
-                    } else if (mode == 1) {
-                        val sim = FeatureFlags.getChromaKeySimilarity(uiContext)
-                        val smooth = FeatureFlags.getChromaKeySmoothness(uiContext)
-                        val color = FeatureFlags.getChromaKeyColor(uiContext)
-                        activity.nativeSetChromaKeySimilarity(sim)
-                        activity.nativeSetChromaKeySmoothness(smooth)
-                        activity.nativeSetChromaKeyColor(color)
-                    }
+                    activity.onVideoPassthroughMaskModeChanged(mode)
                 },
                 onToggleChromaKey = { enabled ->
                     FeatureFlags.setEnabled(uiContext, FeatureFlags.Flag.CHROMA_KEY, enabled)

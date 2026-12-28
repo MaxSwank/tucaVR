@@ -2716,6 +2716,13 @@ pub extern "C" fn set_playback_speed(speed: f32) {
     PLAYBACK_SPEED_BITS.store(speed.to_bits(), Ordering::Relaxed);
     if let Ok(mut controller) = CONTROLLER.try_lock() {
         controller.set_speed(speed);
+    } else {
+        std::thread::spawn(|| {
+            let latest = f32::from_bits(PLAYBACK_SPEED_BITS.load(Ordering::Relaxed));
+            if let Ok(mut controller) = CONTROLLER.lock() {
+                controller.set_speed(latest);
+            }
+        });
     }
 }
 

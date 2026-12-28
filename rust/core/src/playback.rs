@@ -1251,8 +1251,11 @@ impl PlaybackController {
                         late_skip_sec,
                     ) {
                         media_logic::frame_timing::FrameAction::WaitThenRender(d) => {
-                            if d <= std::time::Duration::from_millis(15) {
-                                std::thread::sleep(d);
+                            let cur_speed =
+                                f32::from_bits(speed_bits_v.load(Ordering::Relaxed)).clamp(0.25, 4.0) as f64;
+                            let wall_wait = d.div_f64(cur_speed);
+                            if wall_wait <= std::time::Duration::from_millis(15) {
+                                std::thread::sleep(wall_wait);
                                 release_pending_front!(true);
                                 should_feed_input = false;
                             } else {
@@ -1545,9 +1548,20 @@ impl PlaybackController {
                         if (desired_speed - applied_speed).abs() > 0.01
                             && last_speed_change.elapsed() >= MIN_SPEED_CHANGE_INTERVAL
                         {
-                            if ad.set_speed(desired_speed).is_ok() {
-                                applied_speed = desired_speed;
-                                last_speed_change = std::time::Instant::now();
+                            match ad.set_speed(desired_speed) {
+                                Ok(()) => {
+                                    crate::log_info!(
+                                        "audio resampler speed changed: {applied_speed:.2}x -> {desired_speed:.2}x"
+                                    );
+                                    applied_speed = desired_speed;
+                                    last_speed_change = std::time::Instant::now();
+                                }
+                                Err(e) => {
+                                    crate::log_warn!(
+                                        "audio resampler set_speed({desired_speed:.2}x) failed: {e}"
+                                    );
+                                    last_speed_change = std::time::Instant::now();
+                                }
                             }
                         }
 

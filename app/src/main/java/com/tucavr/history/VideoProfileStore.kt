@@ -22,6 +22,7 @@ data class VideoProfile(
     val shadows: Float = 0.0f,
     val colorTintHue: Float = 0.0f,
     val colorTintStrength: Float = 0.0f,
+    val passthroughMaskMode: Int? = null,
     val updatedAtMs: Long,
 )
 
@@ -173,6 +174,12 @@ class VideoProfileStore(
             val safeHue = if (rawHue.isFinite()) ((rawHue % 360f) + 360f) % 360f else 0.0f
             val rawStrength = json.optDouble("colorTintStrength", 0.0).toFloat()
             val safeStrength = if (rawStrength.isFinite()) rawStrength.coerceIn(0.0f, 1.0f) else 0.0f
+            val rawMaskMode =
+                if (json.has("passthroughMaskMode") && !json.isNull("passthroughMaskMode")) {
+                    json.optInt("passthroughMaskMode", -1).takeIf { it in 0..2 }
+                } else {
+                    null
+                }
             val profile =
                 VideoProfile(
                     videoKey = canonicalKey,
@@ -187,6 +194,7 @@ class VideoProfileStore(
                     shadows = safeShadows,
                     colorTintHue = safeHue,
                     colorTintStrength = safeStrength,
+                    passthroughMaskMode = rawMaskMode,
                     updatedAtMs = json.optLong("updatedAtMs", 0L).coerceAtLeast(0L),
                 )
             cache[canonicalKey] = profile
@@ -210,6 +218,7 @@ class VideoProfileStore(
         shadows: Float = load(videoKey)?.shadows ?: 0.0f,
         colorTintHue: Float = load(videoKey)?.colorTintHue ?: 0.0f,
         colorTintStrength: Float = load(videoKey)?.colorTintStrength ?: 0.0f,
+        passthroughMaskMode: Int? = load(videoKey)?.passthroughMaskMode,
         updatedAtMs: Long = System.currentTimeMillis(),
     ): VideoProfile {
         val canonicalKey = normalizeKey(videoKey)
@@ -223,6 +232,7 @@ class VideoProfileStore(
         val safeShadows = if (shadows.isFinite()) shadows.coerceIn(-0.5f, 0.5f) else 0.0f
         val safeHue = if (colorTintHue.isFinite()) ((colorTintHue % 360f) + 360f) % 360f else 0.0f
         val safeStrength = if (colorTintStrength.isFinite()) colorTintStrength.coerceIn(0.0f, 1.0f) else 0.0f
+        val safeMaskMode = passthroughMaskMode?.takeIf { it in 0..2 }
         val profile =
             VideoProfile(
                 videoKey = canonicalKey,
@@ -237,6 +247,7 @@ class VideoProfileStore(
                 shadows = safeShadows,
                 colorTintHue = safeHue,
                 colorTintStrength = safeStrength,
+                passthroughMaskMode = safeMaskMode,
                 updatedAtMs = updatedAtMs,
             )
         cache[canonicalKey] = profile
@@ -315,6 +326,29 @@ class VideoProfileStore(
         )
     }
 
+    fun updatePassthroughMaskMode(
+        videoKey: String,
+        title: String,
+        passthroughMaskMode: Int?,
+    ): VideoProfile {
+        val existing = load(videoKey)
+        return save(
+            videoKey = videoKey,
+            title = title.ifBlank { existing?.title.orEmpty() },
+            lastPlayedMs = existing?.lastPlayedMs ?: 0L,
+            durationMs = existing?.durationMs ?: 0L,
+            screenFormat = existing?.screenFormat,
+            playbackSpeed = existing?.playbackSpeed ?: 1.0f,
+            brightness = existing?.brightness ?: 0.0f,
+            contrast = existing?.contrast ?: 1.0f,
+            saturation = existing?.saturation ?: 1.0f,
+            shadows = existing?.shadows ?: 0.0f,
+            colorTintHue = existing?.colorTintHue ?: 0.0f,
+            colorTintStrength = existing?.colorTintStrength ?: 0.0f,
+            passthroughMaskMode = passthroughMaskMode,
+        )
+    }
+
     private fun writeProfileToDisk(profile: VideoProfile) {
         runCatching {
             if (!profilesDir.exists()) {
@@ -338,6 +372,11 @@ class VideoProfileStore(
                     put("shadows", profile.shadows.toDouble())
                     put("colorTintHue", profile.colorTintHue.toDouble())
                     put("colorTintStrength", profile.colorTintStrength.toDouble())
+                    if (profile.passthroughMaskMode != null) {
+                        put("passthroughMaskMode", profile.passthroughMaskMode)
+                    } else {
+                        put("passthroughMaskMode", JSONObject.NULL)
+                    }
                     put("updatedAtMs", profile.updatedAtMs)
                 }
             val target = profileFileFor(profile.videoKey)

@@ -80,6 +80,7 @@ class VRControlsPresentation(
     private lateinit var btnEnvironment: VoidIconButton
     private lateinit var btnColorPalette: VoidIconButton
     private lateinit var btnGridMode: VoidIconButton
+    private lateinit var btnMaskMode: TextView
     private lateinit var btnSubtitles: VoidIconButton
     private lateinit var btnAudio: VoidIconButton
     private lateinit var btnSpeed: TextView
@@ -264,6 +265,42 @@ class VRControlsPresentation(
             if (::btnRandom.isInitialized) {
                 btnRandom.style = if (enabled) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY
             }
+        }
+    }
+
+    fun syncPassthroughMaskMode(
+        mode: Int,
+        visible: Boolean,
+    ) {
+        activity.runOnUiThread {
+            if (!::btnMaskMode.isInitialized) return@runOnUiThread
+            btnMaskMode.visibility = if (visible) View.VISIBLE else View.GONE
+            val isChroma = mode == com.tucavr.chroma.PassthroughMaskMode.CHROMA_KEY.id
+            val isAlpha = mode == com.tucavr.chroma.PassthroughMaskMode.PACKED_ALPHA.id
+            btnMaskMode.text =
+                if (isChroma) {
+                    uiContext.getString(R.string.player_btn_mask_chroma)
+                } else {
+                    uiContext.getString(R.string.player_btn_mask_alpha)
+                }
+            val bgColor =
+                when {
+                    isChroma -> 0x3300CC66
+                    isAlpha -> 0x3344AAFF
+                    else -> VoidTheme.colorSurface
+                }
+            val strokeColor =
+                when {
+                    isChroma -> 0xFF00CC66.toInt()
+                    isAlpha -> 0xFF44AAFF.toInt()
+                    else -> VoidTheme.colorBorder
+                }
+            btnMaskMode.background =
+                GradientDrawable().apply {
+                    setColor(bgColor)
+                    cornerRadius = VoidTheme.dp(uiContext, 36f)
+                    setStroke(VoidTheme.dpToPx(uiContext, 1.5f), strokeColor)
+                }
         }
     }
 
@@ -1532,6 +1569,40 @@ class VRControlsPresentation(
                 }
             }
         leftGroup.addView(btnGridMode)
+
+        btnMaskMode =
+            TextView(uiContext).apply {
+                val padH = VoidTheme.dpToPx(uiContext, 14f)
+                setPadding(padH, 0, padH, 0)
+                minimumWidth = VoidTheme.dpToPx(uiContext, 90f)
+                minimumHeight = secondaryIconPx
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        secondaryIconPx,
+                    ).apply {
+                        leftMargin = VoidTheme.dpToPx(uiContext, 10f)
+                    }
+                gravity = Gravity.CENTER
+                typeface = VoidTheme.typefaceMono
+                textSize = 16f
+                setTextColor(VoidTheme.colorText)
+                text = uiContext.getString(R.string.player_btn_mask_alpha)
+                contentDescription = uiContext.getString(R.string.player_btn_mask_toggle_desc)
+                background =
+                    GradientDrawable().apply {
+                        setColor(VoidTheme.colorSurface)
+                        cornerRadius = VoidTheme.dp(uiContext, 36f)
+                        setStroke(VoidTheme.dpToPx(uiContext, 1.5f), VoidTheme.colorBorder)
+                    }
+                visibility = View.GONE
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    activity.toggleChromaPackedAlphaMode()
+                }
+            }
+        leftGroup.addView(btnMaskMode)
 
         btnQueue =
             VoidIconButton(
