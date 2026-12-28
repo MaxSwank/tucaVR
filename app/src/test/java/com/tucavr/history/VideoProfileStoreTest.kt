@@ -127,4 +127,38 @@ class VideoProfileStoreTest {
         assertEquals(95_000L, loaded!!.lastPlayedMs)
         assertEquals(9, loaded.screenFormat)
     }
+
+    @Test
+    fun `matches profiles by filename across SMB IP changes USB and local folders`() {
+        val dir = tempFolder.newFolder("filename_profiles")
+        val store1 = VideoProfileStore(dir)
+
+        store1.save(
+            videoKey = "smb://192.168.50.10:445/D/FolderA/My_Movie.MP4",
+            title = "My_Movie.MP4",
+            lastPlayedMs = 120_000L,
+            durationMs = 500_000L,
+            screenFormat = 9,
+            playbackSpeed = 1.25f,
+            brightness = 0.12f,
+        )
+
+        val store2 = VideoProfileStore(dir)
+        val keysToMatch =
+            listOf(
+                "smb://192.168.50.99:445/D/FolderB/my_movie.mp4",
+                "smb://MSI-2025:445/K/My_Movie.MP4",
+                "usb://otg_1234_5678_99/VR1/My_Movie.mp4",
+                "/sdcard/Movies/My_Movie.mp4",
+                "My_Movie.mp4",
+            )
+        for (k in keysToMatch) {
+            val loaded = store2.load(k)
+            assertNotNull("Expected profile match for $k", loaded)
+            assertEquals(120_000L, loaded!!.lastPlayedMs)
+            assertEquals(9, loaded.screenFormat)
+            assertEquals(1.25f, loaded.playbackSpeed, 1e-4f)
+            assertEquals(0.12f, loaded.brightness, 1e-4f)
+        }
+    }
 }

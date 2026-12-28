@@ -4,7 +4,9 @@ import android.content.Context
 import android.os.Environment
 import org.json.JSONObject
 import java.io.File
+import java.net.URLDecoder
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 data class VideoProfile(
@@ -46,11 +48,29 @@ class VideoProfileStore(
         private val USB_OTG_EPHEMERAL_ID_REGEX = Regex("^usb://otg_(\\d+)_(\\d+)_\\d+/(.*)$")
 
         /**
-         * Strips Android's ephemeral USB `deviceId` from `usb://otg_<vid>_<pid>_<deviceId>/...`
-         * keys so replugging a USB drive or rebooting the headset always resolves to the same
-         * profile file.
+         * Normalizes any video key (SMB, USB, Local path, HTTP URL, or bare title) to a canonical
+         * case-insensitive filename key (`file:<filename>`) so the same video always shares one
+         * profile even if SMB IP/hostname changes, a file is moved, or it is opened from USB vs SMB.
          */
         fun normalizeKey(videoKey: String): String {
+            val trimmed = videoKey.trim()
+            if (trimmed.isEmpty()) return trimmed
+            if (trimmed.startsWith("file:")) return trimmed.lowercase(Locale.ROOT)
+
+            val withoutQuery = trimmed.substringBefore('?').substringBefore('#')
+            val unified = withoutQuery.replace('\\', '/').trimEnd('/')
+            val rawSegment = unified.substringAfterLast('/')
+            val decoded =
+                try {
+                    URLDecoder.decode(rawSegment, "UTF-8")
+                } catch (_: Exception) {
+                    rawSegment
+                }.trim()
+            if (decoded.isEmpty()) return trimmed
+            return "file:${decoded.lowercase(Locale.ROOT)}"
+        }
+
+        private fun legacyUsbNormalizedKey(videoKey: String): String {
             val match = USB_OTG_EPHEMERAL_ID_REGEX.matchEntire(videoKey) ?: return videoKey
             val (vid, pid, relPath) = match.destructured
             return "usb://otg_${vid}_${pid}/$relPath"
@@ -115,10 +135,22 @@ class VideoProfileStore(
         if (videoKey.isBlank()) return null
         val canonicalKey = normalizeKey(videoKey)
         cache[canonicalKey]?.let { return it }
+        val canonicalFile = profileFileFor(canonicalKey)
+        val legacyUsbKey = legacyUsbNormalizedKey(videoKey)
+        var migratedFromLegacy = false
         val file =
-            profileFileFor(canonicalKey).takeIf { it.exists() && it.isFile }
-                ?: rawProfileFileFor(videoKey).takeIf { canonicalKey != videoKey && it.exists() && it.isFile }
-                ?: return null
+            when {
+                canonicalFile.exists() && canonicalFile.isFile -> canonicalFile
+                legacyUsbKey != canonicalKey && rawProfileFileFor(legacyUsbKey).let { it.exists() && it.isFile } -> {
+                    migratedFromLegacy = true
+                    rawProfileFileFor(legacyUsbKey)
+                }
+                videoKey != canonicalKey && rawProfileFileFor(videoKey).let { it.exists() && it.isFile } -> {
+                    migratedFromLegacy = true
+                    rawProfileFileFor(videoKey)
+                }
+                else -> return null
+            }
         return runCatching {
             val json = JSONObject(file.readText(Charsets.UTF_8))
             val rawFormat =
@@ -158,6 +190,9 @@ class VideoProfileStore(
                     updatedAtMs = json.optLong("updatedAtMs", 0L).coerceAtLeast(0L),
                 )
             cache[canonicalKey] = profile
+            if (migratedFromLegacy) {
+                writeProfileToDisk(profile)
+            }
             profile
         }.getOrNull()
     }

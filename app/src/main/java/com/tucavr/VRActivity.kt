@@ -2540,8 +2540,11 @@ class VRActivity : NativeActivity() {
         profileKey: String? = null,
         title: String? = null,
     ) {
-        val resolvedKey = profileKey?.takeIf { it.isNotBlank() } ?: url
         val resolvedTitle = title?.takeIf { it.isNotBlank() } ?: url.substringAfterLast('/')
+        val resolvedKey =
+            profileKey?.takeIf { it.isNotBlank() }
+                ?: title?.takeIf { it.isNotBlank() && it.contains('.') }
+                ?: url
         val effectiveResumeMs = prepareVideoProfileForPlayback(resolvedKey, resolvedTitle, resumeAtMs)
         val source = PlaybackSource.Http(url)
         updateCurrentPlaybackSource(source)

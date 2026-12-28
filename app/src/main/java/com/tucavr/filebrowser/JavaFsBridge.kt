@@ -129,6 +129,11 @@ private class JavaFsWrapper(
     private val blockSize: Int,
     private val fsApi: FSBlockDeviceAPI,
 ) : FileSystem {
+    private val exFatFatCache: ExFatFatCache? by lazy {
+        val exFatFs = jnodeFs as? org.jnode.fs.exfat.ExFatFileSystem
+        exFatFs?.let { ExFatFatCache(it.superBlock, fsApi) }
+    }
+
     override val rootDirectory: UsbFile
         get() {
             val exFatFs = jnodeFs as? org.jnode.fs.exfat.ExFatFileSystem
@@ -137,6 +142,7 @@ private class JavaFsWrapper(
                 return FastExFatUsbFile(
                     sb = sb,
                     fsApi = fsApi,
+                    fatCache = exFatFatCache ?: ExFatFatCache(sb, fsApi),
                     parent = null,
                     parentStartCluster = 0L,
                     parentIsContiguous = false,
@@ -355,13 +361,72 @@ private fun deleteExFatEntry(
 }
 
 /**
+ * Bounded LRU page cache for the exFAT FAT table.
+ * Reads 256 KB pages (65,536 cluster entries per USB transfer) instead of issuing one 4-byte
+ * USB SCSI transfer per cluster, eliminating multi-second freezes on fragmented 8K video files.
+ */
+private class ExFatFatCache(
+    private val sb: org.jnode.fs.exfat.ExFatSuperBlock,
+    private val fsApi: FSBlockDeviceAPI,
+) {
+    companion object {
+        private const val PAGE_BYTES = 64 * 1024
+        private const val ENTRIES_PER_PAGE = PAGE_BYTES / 4
+        private const val MAX_CACHED_PAGES = 32 // 2 MB max RAM
+    }
+
+    private val lock = Any()
+    private val fatBaseOffset: Long = sb.blockToOffset(sb.fatBlockStart)
+    private val pages =
+        object : LinkedHashMap<Long, ByteArray>(MAX_CACHED_PAGES + 1, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?): Boolean =
+                size > MAX_CACHED_PAGES
+        }
+
+    fun nextCluster(cluster: Long): Long {
+        if (cluster < 2L) return -1L
+        val pageIndex = cluster / ENTRIES_PER_PAGE
+        val entryInPage = ((cluster % ENTRIES_PER_PAGE) * 4L).toInt()
+        val page = getOrLoadPage(pageIndex) ?: return -1L
+        if (entryInPage + 3 >= page.size) return -1L
+        val next =
+            (page[entryInPage].toLong() and 0xFFL) or
+                ((page[entryInPage + 1].toLong() and 0xFFL) shl 8) or
+                ((page[entryInPage + 2].toLong() and 0xFFL) shl 16) or
+                ((page[entryInPage + 3].toLong() and 0xFFL) shl 24)
+        return if (next in 2L..0xFFFFFFF6L) next else -1L
+    }
+
+    private fun getOrLoadPage(pageIndex: Long): ByteArray? =
+        synchronized(lock) {
+            pages[pageIndex]?.let { return it }
+            val pageOffset = fatBaseOffset + pageIndex * PAGE_BYTES.toLong()
+            val devLen = fsApi.length
+            if (pageOffset < 0L || (devLen > 0L && pageOffset >= devLen)) return null
+            val toRead =
+                if (devLen > 0L) {
+                    minOf(PAGE_BYTES.toLong(), devLen - pageOffset).toInt()
+                } else {
+                    PAGE_BYTES
+                }
+            if (toRead < 4) return null
+            val buf = ByteArray(toRead)
+            fsApi.read(pageOffset, ByteBuffer.wrap(buf))
+            pages[pageIndex] = buf
+            buf
+        }
+}
+
+/**
  * High-speed exFAT [UsbFile] implementation that reads full clusters per USB transfer (100x faster
- * than JNode's 32-byte-per-transfer DirectoryParser) and safely ignores benign secondary directory
- * entries (`0xC2`..`0xFF`, such as Windows/macOS entry type `195`/`0xC3`) instead of throwing.
+ * than JNode's 32-byte-per-transfer DirectoryParser), coalesces contiguous cluster runs into large
+ * transfers, caches FAT pages, and safely ignores benign secondary directory entries (`0xC2`..`0xFF`,
+ * such as Windows/macOS entry type `195`/`0xC3`) instead of throwing.
  */
 private class FastExFatUsbFile(
     private val sb: org.jnode.fs.exfat.ExFatSuperBlock,
     private val fsApi: FSBlockDeviceAPI,
+    private val fatCache: ExFatFatCache,
     override val parent: UsbFile?,
     private val parentStartCluster: Long,
     private val parentIsContiguous: Boolean,
@@ -372,24 +437,18 @@ private class FastExFatUsbFile(
     override var length: Long,
     private val dirByteLength: Long = 0L,
 ) : AbstractUsbFile() {
+    companion object {
+        // Stay within USB BOT max_sectors (128 KB = 256 sectors) so bridges like SanDisk Extreme 55AE
+        // and JMicron don't stall/reject oversized SCSI READ(10) transfers.
+        private const val MAX_COALESCED_READ_BYTES = 128 * 1024
+    }
+
     override val isRoot: Boolean
         get() = parent == null
 
     private var cachedClusterChain: LongArray? = null
 
-    private fun readFatNextCluster(cluster: Long): Long {
-        if (cluster < 2L) return -1L
-        val fatOffset = sb.blockToOffset(sb.fatBlockStart) + cluster * 4L
-        val buf = ByteBuffer.allocate(4)
-        fsApi.read(fatOffset, buf)
-        val b = buf.array()
-        val next =
-            (b[0].toLong() and 0xFFL) or
-                ((b[1].toLong() and 0xFFL) shl 8) or
-                ((b[2].toLong() and 0xFFL) shl 16) or
-                ((b[3].toLong() and 0xFFL) shl 24)
-        return if (next in 2L..0xFFFFFFF6L) next else -1L
-    }
+    private fun readFatNextCluster(cluster: Long): Long = fatCache.nextCluster(cluster)
 
     private fun collectClusters(
         firstCluster: Long,
@@ -491,6 +550,7 @@ private class FastExFatUsbFile(
                             FastExFatUsbFile(
                                 sb = sb,
                                 fsApi = fsApi,
+                                fatCache = fatCache,
                                 parent = this,
                                 parentStartCluster = startCluster,
                                 parentIsContiguous = isContiguous,
@@ -525,11 +585,10 @@ private class FastExFatUsbFile(
         var curOffset = offset
 
         if (isContiguous) {
+            val baseOffset = sb.clusterToOffset(startCluster)
             while (remaining > 0) {
-                val clusterIdx = curOffset / clusterSize
-                val inCluster = curOffset % clusterSize
-                val toRead = minOf(remaining.toLong(), clusterSize - inCluster).toInt()
-                val devOff = sb.clusterToOffset(startCluster + clusterIdx) + inCluster
+                val toRead = minOf(remaining, MAX_COALESCED_READ_BYTES)
+                val devOff = baseOffset + curOffset
                 val prevLimit = destination.limit()
                 destination.limit(destination.position() + toRead)
                 fsApi.read(devOff, destination)
@@ -540,11 +599,18 @@ private class FastExFatUsbFile(
         } else {
             val chain = cachedClusterChain ?: collectClusters(startCluster, false, length).also { cachedClusterChain = it }
             while (remaining > 0) {
-                val clusterIdx = (curOffset / clusterSize).toInt()
-                if (clusterIdx !in chain.indices) break
+                val startIdx = (curOffset / clusterSize).toInt()
+                if (startIdx !in chain.indices) break
                 val inCluster = curOffset % clusterSize
-                val toRead = minOf(remaining.toLong(), clusterSize - inCluster).toInt()
-                val devOff = sb.clusterToOffset(chain[clusterIdx]) + inCluster
+                var runBytes = clusterSize - inCluster
+                var idx = startIdx
+                val maxThisRead = minOf(remaining, MAX_COALESCED_READ_BYTES).toLong()
+                while (runBytes < maxThisRead && idx + 1 < chain.size && chain[idx + 1] == chain[idx] + 1L) {
+                    idx++
+                    runBytes += clusterSize
+                }
+                val toRead = minOf(runBytes, maxThisRead).toInt()
+                val devOff = sb.clusterToOffset(chain[startIdx]) + inCluster
                 val prevLimit = destination.limit()
                 destination.limit(destination.position() + toRead)
                 fsApi.read(devOff, destination)

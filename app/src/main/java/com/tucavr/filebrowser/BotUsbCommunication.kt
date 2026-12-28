@@ -200,6 +200,7 @@ private class BotUsbCommunication(
                 connection.bulkTransfer(outEndpoint, tmp, len, UsbCommunication.TRANSFER_TIMEOUT)
             }
         if (written < 0) {
+            UsbOtgManager.debugLog("BotUsb bulkOut FAIL len=$len res=$written opcode=0x${lastCbwOpcode.toString(16)}")
             throw IOException("Could not write to USB device, result == $written")
         }
         src.position(startPos + written)
@@ -229,6 +230,7 @@ private class BotUsbCommunication(
                 r
             }
         if (read < 0) {
+            UsbOtgManager.debugLog("BotUsb bulkIn FAIL len=$len res=$read opcode=0x${lastCbwOpcode.toString(16)}")
             throw IOException("Could not read from USB device, result == $read")
         }
         // If libaums received CHECK CONDITION (status == 1) on a 13-byte CSW, drain REQUEST SENSE
@@ -274,11 +276,22 @@ private class BotUsbCommunication(
     }
 
     override fun resetDevice() {
-        connection.setInterface(usbInterface)
-        connection.controlTransfer(0x21, REQ_BOT_RESET, 0, usbInterface.id, null, 0, 1000)
-        runCatching { Thread.sleep(100) }
-        clearHaltRaw(inEndpoint)
-        clearHaltRaw(outEndpoint)
+        val setOk = connection.setInterface(usbInterface)
+        val resetRes = connection.controlTransfer(0x21, REQ_BOT_RESET, 0, usbInterface.id, null, 0, 1000)
+        runCatching { Thread.sleep(150) }
+        val clearIn = clearHaltRaw(inEndpoint)
+        val clearOut = clearHaltRaw(outEndpoint)
+        // Drain SCSI Unit Attention after BOT reset so dual-mode SSDs (e.g. SanDisk Extreme 55AE)
+        // don't immediately return CHECK CONDITION on the next command and wedge the session.
+        val sense = requestSenseLogged(tag = 9001)
+        val tur = sendBotCommand(tag = 9002, cdb = byteArrayOf(0x00, 0, 0, 0, 0, 0), dataInLen = 0)
+        if (tur == 1) {
+            requestSenseLogged(tag = 9003)
+        }
+        UsbOtgManager.debugLog(
+            "BotUsb resetDevice: setIf=$setOk reset=$resetRes clearIn=$clearIn clearOut=$clearOut " +
+                "senseKey=0x${sense.first.toString(16)} asc=0x${sense.second.toString(16)} tur=$tur",
+        )
     }
 
     override fun clearFeatureHalt(endpoint: UsbEndpoint) {

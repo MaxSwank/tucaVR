@@ -1,8 +1,10 @@
 package com.tucavr.filebrowser
 
+import android.os.SystemClock
 import android.util.Log
 import me.jahnen.libaums.core.fs.UsbFile
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStream
 import java.net.InetAddress
@@ -11,23 +13,40 @@ import java.net.Socket
 import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Lightweight loopback HTTP/1.1 Range server that streams [UsbFile] bytes directly to the
  * native Rust/FFmpeg player over `http://127.0.0.1:<port>/usb/<token>/<filename>`.
- * Supports `HEAD`, `GET`, `Accept-Ranges: bytes`, and `206 Partial Content` for instant seeking.
+ * Supports `HEAD`, `GET`, `Accept-Ranges: bytes`, `206 Partial Content`, pooled read-ahead
+ * buffering, and transient USB read retries for smooth 8K SSD playback.
  */
 object UsbHttpStreamer {
     private const val TAG = "UsbHttpStreamer"
-    private const val CHUNK_SIZE_BYTES = 256 * 1024
+    private const val CHUNK_SIZE_BYTES = 128 * 1024
+    private const val READAHEAD_SLOTS = 3
+    private const val MAX_READ_RETRIES = 3
+    private const val SLOW_READ_WARN_MS = 1000L
 
     private data class RegisteredFile(
         val file: UsbFile,
         val readLock: Any,
     )
+
+    private class StreamChunk(
+        val data: ByteArray,
+        val length: Int,
+        val error: Throwable? = null,
+    ) {
+        companion object {
+            val EOF = StreamChunk(ByteArray(0), 0)
+        }
+    }
 
     private val files = ConcurrentHashMap<String, RegisteredFile>()
     private val serverLock = Any()
@@ -93,6 +112,10 @@ object UsbHttpStreamer {
     private fun handleClient(socket: Socket) {
         socket.use { client ->
             client.soTimeout = 15_000
+            runCatching {
+                client.tcpNoDelay = true
+                client.sendBufferSize = CHUNK_SIZE_BYTES
+            }
             val reader = BufferedReader(InputStreamReader(client.getInputStream()))
             val out = client.getOutputStream()
 
@@ -177,23 +200,144 @@ object UsbHttpStreamer {
 
             if (method == "HEAD" || contentLength <= 0L) return
 
+            if (contentLength <= CHUNK_SIZE_BYTES.toLong()) {
+                streamDirect(reg, start, contentLength, out)
+            } else {
+                streamWithReadahead(reg, start, contentLength, out)
+            }
+            out.flush()
+        }
+    }
+
+    private fun streamDirect(
+        reg: RegisteredFile,
+        start: Long,
+        contentLength: Long,
+        out: OutputStream,
+    ) {
+        val cancelled = AtomicBoolean(false)
+        val array = ByteArray(contentLength.toInt())
+        val bytesRead = readChunkWithRetry(reg, start, array, array.size, cancelled)
+        if (bytesRead > 0) {
+            out.write(array, 0, bytesRead)
+        }
+    }
+
+    private fun streamWithReadahead(
+        reg: RegisteredFile,
+        start: Long,
+        contentLength: Long,
+        out: OutputStream,
+    ) {
+        val pool = workerPool
+        if (pool == null || pool.isShutdown) {
+            val cancelled = AtomicBoolean(false)
             val array = ByteArray(CHUNK_SIZE_BYTES)
             var pos = start
             var remaining = contentLength
             while (remaining > 0L) {
                 val toRead = minOf(remaining, CHUNK_SIZE_BYTES.toLong()).toInt()
-                val buf = ByteBuffer.wrap(array, 0, toRead)
-                synchronized(reg.readLock) {
-                    reg.file.read(pos, buf)
-                }
-                val bytesRead = buf.position()
+                val bytesRead = readChunkWithRetry(reg, pos, array, toRead, cancelled)
                 if (bytesRead <= 0) break
                 out.write(array, 0, bytesRead)
                 pos += bytesRead
                 remaining -= bytesRead
             }
-            out.flush()
+            return
         }
+
+        val cancelled = AtomicBoolean(false)
+        val freeBuffers = ArrayBlockingQueue<ByteArray>(READAHEAD_SLOTS + 1)
+        repeat(READAHEAD_SLOTS + 1) {
+            freeBuffers.offer(ByteArray(CHUNK_SIZE_BYTES))
+        }
+        val readyQueue = ArrayBlockingQueue<StreamChunk>(READAHEAD_SLOTS + 1)
+
+        pool.execute {
+            var pos = start
+            var remaining = contentLength
+            try {
+                while (remaining > 0L && !cancelled.get()) {
+                    val buf = freeBuffers.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                    if (cancelled.get()) break
+                    val toRead = minOf(remaining, CHUNK_SIZE_BYTES.toLong()).toInt()
+                    val bytesRead = readChunkWithRetry(reg, pos, buf, toRead, cancelled)
+                    if (bytesRead <= 0) {
+                        readyQueue.offer(StreamChunk.EOF, 500, TimeUnit.MILLISECONDS)
+                        return@execute
+                    }
+                    pos += bytesRead
+                    remaining -= bytesRead
+                    val chunk = StreamChunk(buf, bytesRead)
+                    while (!cancelled.get()) {
+                        if (readyQueue.offer(chunk, 200, TimeUnit.MILLISECONDS)) break
+                    }
+                }
+                if (!cancelled.get()) {
+                    readyQueue.offer(StreamChunk.EOF, 500, TimeUnit.MILLISECONDS)
+                }
+            } catch (t: Throwable) {
+                if (!cancelled.get()) {
+                    readyQueue.offer(StreamChunk(ByteArray(0), 0, t), 500, TimeUnit.MILLISECONDS)
+                }
+            }
+        }
+
+        try {
+            while (true) {
+                val chunk = readyQueue.take()
+                if (chunk.error != null) throw chunk.error
+                if (chunk === StreamChunk.EOF || chunk.length <= 0) break
+                try {
+                    out.write(chunk.data, 0, chunk.length)
+                } finally {
+                    freeBuffers.offer(chunk.data)
+                }
+            }
+        } finally {
+            cancelled.set(true)
+            readyQueue.clear()
+            freeBuffers.offer(ByteArray(0))
+        }
+    }
+
+    private fun readChunkWithRetry(
+        reg: RegisteredFile,
+        pos: Long,
+        array: ByteArray,
+        toRead: Int,
+        cancelled: AtomicBoolean,
+    ): Int {
+        var lastError: IOException? = null
+        for (attempt in 1..MAX_READ_RETRIES) {
+            if (cancelled.get()) return 0
+            val t0 = SystemClock.elapsedRealtime()
+            try {
+                val buf = ByteBuffer.wrap(array, 0, toRead)
+                synchronized(reg.readLock) {
+                    reg.file.read(pos, buf)
+                }
+                val elapsed = SystemClock.elapsedRealtime() - t0
+                if (elapsed >= SLOW_READ_WARN_MS) {
+                    UsbOtgManager.debugLog(
+                        "USB slow read: file='${reg.file.name}' pos=$pos bytes=${buf.position()} took=${elapsed}ms",
+                    )
+                }
+                return buf.position()
+            } catch (e: IOException) {
+                lastError = e
+                val elapsed = SystemClock.elapsedRealtime() - t0
+                Log.w(TAG, "USB read attempt $attempt/$MAX_READ_RETRIES failed at pos=$pos (${elapsed}ms): ${e.message}")
+                if (attempt == 1 || attempt == MAX_READ_RETRIES) {
+                    UsbOtgManager.debugLog(
+                        "USB read FAIL attempt=$attempt/$MAX_READ_RETRIES file='${reg.file.name}' pos=$pos took=${elapsed}ms err=${e.message}",
+                    )
+                }
+                if (cancelled.get() || attempt >= MAX_READ_RETRIES) break
+                runCatching { Thread.sleep(150L * attempt) }
+            }
+        }
+        throw lastError ?: IOException("USB read failed at pos=$pos")
     }
 
     private fun writeSimpleStatus(
