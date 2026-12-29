@@ -92,47 +92,65 @@ const BUFFER_TARGETS: media_logic::buffer_gate::BufferTargets =
 // pra não precisar de teto separado): em conteúdo 8K/360° (100-150Mbps), os
 // 25s de `paused_target_sec` cheios passariam de 300-450MB sem este teto.
 
-/// Envia `item` no canal com timeout, checando `is_running` entre
-/// tentativas — evita bloquear para sempre se o consumidor parou de
-/// drenar o canal (ex: durante shutdown) sem ter sido explicitamente
-/// desconectado ainda. Retorna `false` se abortou (is_running virou
-/// false, ou o receiver foi derrubado).
+enum SendPacketOutcome {
+    Sent,
+    SeekInterrupted,
+    Stopped,
+}
+
+/// Envia `item` no canal com timeout, checando `is_running` e `generation.is_seek_triggered()`
+/// entre tentativas — evita bloquear o demuxer esperando drenar pacotes pré-seek quando o
+/// usuário pula/faz scrub rapidamente.
 fn try_send_until_stopped<T>(
     sender: &crossbeam_channel::Sender<T>,
     mut item: T,
     is_running: &Mutex<bool>,
-) -> bool {
+    generation: &media_logic::session::Generation,
+) -> SendPacketOutcome {
     loop {
-        match sender.send_timeout(item, std::time::Duration::from_millis(100)) {
-            Ok(()) => return true,
+        if generation.is_interrupted() && !generation.is_stopped() {
+            return SendPacketOutcome::SeekInterrupted;
+        }
+        match sender.send_timeout(item, std::time::Duration::from_millis(25)) {
+            Ok(()) => return SendPacketOutcome::Sent,
             Err(crossbeam_channel::SendTimeoutError::Timeout(returned)) => {
                 item = returned;
                 if !*is_running.lock().unwrap() {
-                    return false;
+                    return SendPacketOutcome::Stopped;
+                }
+                if generation.is_interrupted() && !generation.is_stopped() {
+                    return SendPacketOutcome::SeekInterrupted;
                 }
             }
-            Err(crossbeam_channel::SendTimeoutError::Disconnected(_)) => return false,
+            Err(crossbeam_channel::SendTimeoutError::Disconnected(_)) => {
+                return SendPacketOutcome::Stopped;
+            }
         }
     }
 }
 
-/// Envia amostra de áudio checando `is_running` e `reopen_requested` entre tentativas —
-/// se a saída de áudio desconectar, aborta o envio para que a thread possa reabrir o stream (#171).
+/// Envia amostra de áudio checando `is_running`, `reopen_requested` e mudança de `epoch` —
+/// se ocorrer seek ou desconexão de áudio, aborta imediatamente o envio de amostras antigas.
 fn try_send_sample_until_stopped(
     sender: &crossbeam_channel::Sender<f32>,
     mut item: f32,
     is_running: &Mutex<bool>,
     reopen_requested: &AtomicBool,
+    epoch: &AtomicU64,
+    expected_epoch: u64,
 ) -> bool {
-    if reopen_requested.load(Ordering::SeqCst) {
+    if reopen_requested.load(Ordering::SeqCst) || epoch.load(Ordering::SeqCst) != expected_epoch {
         return false;
     }
     loop {
-        match sender.send_timeout(item, std::time::Duration::from_millis(50)) {
+        match sender.send_timeout(item, std::time::Duration::from_millis(25)) {
             Ok(()) => return true,
             Err(crossbeam_channel::SendTimeoutError::Timeout(returned)) => {
                 item = returned;
-                if !*is_running.lock().unwrap() || reopen_requested.load(Ordering::SeqCst) {
+                if !*is_running.lock().unwrap()
+                    || reopen_requested.load(Ordering::SeqCst)
+                    || epoch.load(Ordering::SeqCst) != expected_epoch
+                {
                     return false;
                 }
             }
@@ -909,8 +927,14 @@ impl PlaybackController {
                     break;
                 }
 
-                if let Ok(DemuxCommand::SeekTo(target_sec)) = command_rx.try_recv() {
+                if let Ok(DemuxCommand::SeekTo(mut target_sec)) = command_rx.try_recv() {
+                    // Coalesce any queued seeks (rapid skip taps / thumbstick scrubbing) so we
+                    // only perform a single FFmpeg/network seek to the latest target timestamp.
+                    while let Ok(DemuxCommand::SeekTo(newer_target)) = command_rx.try_recv() {
+                        target_sec = newer_target;
+                    }
                     generation_d.clear_seek();
+                    demuxer.input_context.clear_interrupt();
                     let target_ts = (target_sec * 1_000_000.0) as i64;
                     // Limite superior explícito (..target_ts) força o FFmpeg a encontrar
                     // uma keyframe <= target_ts (AVSEEK_FLAG_BACKWARD), evitando que seeks
@@ -1013,27 +1037,39 @@ impl PlaybackController {
                                     .store(buffer_pos_sec.to_bits(), Ordering::Relaxed);
                             }
                             video_bytes_queued_d.fetch_add(packet_len, Ordering::Relaxed);
-                            if !try_send_until_stopped(
+                            match try_send_until_stopped(
                                 &video_tx,
                                 TaggedPacket {
                                     epoch: current_epoch,
                                     packet,
                                 },
                                 &is_running_d,
+                                &generation_d,
                             ) {
-                                break;
+                                SendPacketOutcome::Sent => {}
+                                SendPacketOutcome::SeekInterrupted => {
+                                    saturating_sub_u64(&video_bytes_queued_d, packet_len);
+                                    continue;
+                                }
+                                SendPacketOutcome::Stopped => break,
                             }
                         } else if demuxer.audio_stream_index == Some(idx) {
                             audio_bytes_queued_d.fetch_add(packet_len, Ordering::Relaxed);
-                            if !try_send_until_stopped(
+                            match try_send_until_stopped(
                                 &audio_tx,
                                 TaggedPacket {
                                     epoch: current_epoch,
                                     packet,
                                 },
                                 &is_running_d,
+                                &generation_d,
                             ) {
-                                break;
+                                SendPacketOutcome::Sent => {}
+                                SendPacketOutcome::SeekInterrupted => {
+                                    saturating_sub_u64(&audio_bytes_queued_d, packet_len);
+                                    continue;
+                                }
+                                SendPacketOutcome::Stopped => break,
                             }
                         } else if let Some(sub) = inline_subtitles
                             .iter_mut()
@@ -1587,6 +1623,12 @@ impl PlaybackController {
                                     2,
                                     applied_speed as f64,
                                 );
+                                // Guard: if a seek incremented epoch while decoding this packet,
+                                // discard it immediately so a stale pre-seek audio PTS never
+                                // overwrites the post-seek master_clock and stalls video_thread.
+                                if epoch_a.load(Ordering::SeqCst) != current_epoch {
+                                    continue;
+                                }
                                 sync_a.update_audio_pts(acoustic_pts);
 
                                 let head_rot =
@@ -1607,6 +1649,8 @@ impl PlaybackController {
                                             sample,
                                             &is_running_a,
                                             &reopen_requested_a,
+                                            &epoch_a,
+                                            current_epoch,
                                         ) {
                                             break;
                                         }

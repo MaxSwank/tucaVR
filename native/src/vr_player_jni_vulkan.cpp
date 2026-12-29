@@ -687,7 +687,7 @@ Java_com_tucavr_VRActivity_nativePlayVideo(JNIEnv* env, jobject, jstring path, j
     const char* pathStr = env->GetStringUTFChars(path, nullptr);
     start_video_playback(pathStr, startTimeSec);
     env->ReleaseStringUTFChars(path, pathStr);
-    g_requestControlsPanelVisible.store(true);
+    g_requestControlsPanelVisible.store(false);
     g_newVideoSessionRequested.store(true);
 }
 
@@ -714,7 +714,6 @@ Java_com_tucavr_VRActivity_nativeRequestAudioReopen(JNIEnv*, jobject) {
 extern "C" JNIEXPORT void JNICALL
 Java_com_tucavr_VRActivity_nativeSeekVideo(JNIEnv*, jobject, jfloat positionSeconds) {
     seek_video_playback(positionSeconds);
-    g_requestControlsPanelVisible.store(true);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -1194,7 +1193,7 @@ Java_com_tucavr_VRActivity_nativePlaySmb(JNIEnv* env, jobject,
     env->ReleaseStringUTFChars(username, u);
     env->ReleaseStringUTFChars(password, pw);
     env->ReleaseStringUTFChars(domain, d);
-    g_requestControlsPanelVisible.store(true);
+    g_requestControlsPanelVisible.store(false);
     g_newVideoSessionRequested.store(true);
 }
 
@@ -1303,7 +1302,7 @@ Java_com_tucavr_VRActivity_nativePlayFtp(JNIEnv* env, jobject,
     env->ReleaseStringUTFChars(path, p);
     env->ReleaseStringUTFChars(username, u);
     env->ReleaseStringUTFChars(password, pw);
-    g_requestControlsPanelVisible.store(true);
+    g_requestControlsPanelVisible.store(false);
     g_newVideoSessionRequested.store(true);
 }
 
@@ -1362,7 +1361,7 @@ Java_com_tucavr_VRActivity_nativePlaySftp(JNIEnv* env, jobject,
     env->ReleaseStringUTFChars(password, pw);
     env->ReleaseStringUTFChars(privateKey, k);
     env->ReleaseStringUTFChars(expectedFingerprint, fp);
-    g_requestControlsPanelVisible.store(true);
+    g_requestControlsPanelVisible.store(false);
     g_newVideoSessionRequested.store(true);
 }
 
@@ -1466,7 +1465,7 @@ Java_com_tucavr_VRActivity_nativePlayNfs(JNIEnv* env, jobject,
     env->ReleaseStringUTFChars(host, h);
     env->ReleaseStringUTFChars(exportPath, ep);
     env->ReleaseStringUTFChars(filePath, fp);
-    g_requestControlsPanelVisible.store(true);
+    g_requestControlsPanelVisible.store(false);
     g_newVideoSessionRequested.store(true);
 }
 
@@ -1528,7 +1527,7 @@ Java_com_tucavr_VRActivity_nativePlayWebdav(JNIEnv* env, jobject,
     env->ReleaseStringUTFChars(filePath, fp);
     env->ReleaseStringUTFChars(username, u);
     env->ReleaseStringUTFChars(password, pw);
-    g_requestControlsPanelVisible.store(true);
+    g_requestControlsPanelVisible.store(false);
     g_newVideoSessionRequested.store(true);
 }
 

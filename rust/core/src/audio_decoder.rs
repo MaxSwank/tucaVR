@@ -216,7 +216,26 @@ impl AudioDecoder {
         let mut samples = Vec::new();
 
         while self.decoder.receive_frame(&mut decoded).is_ok() {
-            let mut resampled = ffmpeg::frame::Audio::empty();
+            // Pre-allocate the output frame to hold the full resampled length (including any
+            // buffered delay samples). `ffmpeg-next`'s `Resampler::run` allocates only
+            // `input.samples()` when given an empty frame, which truncates upsampled slow-mo
+            // output (e.g. 0.5x = 96kHz) to 1.0x length and leaks the rest into SwrContext's
+            // internal delay queue — breaking both video speed and A/V sync.
+            let in_rate = self.resampler.input().rate.max(1) as u64;
+            let out_rate = self.resampler.output().rate.max(1) as u64;
+            let delay_samples = self
+                .resampler
+                .delay()
+                .map(|d| d.output.max(0) as u64)
+                .unwrap_or(0);
+            let out_samples = (((decoded.samples() as u64 * out_rate) + in_rate - 1) / in_rate
+                + delay_samples
+                + 32) as usize;
+            let mut resampled = ffmpeg::frame::Audio::new(
+                self.resampler.output().format,
+                out_samples,
+                self.resampler.output().channel_layout,
+            );
             self.resampler.run(&decoded, &mut resampled)?;
 
             let data = resampled.data(0);

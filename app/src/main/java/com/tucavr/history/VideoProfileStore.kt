@@ -41,8 +41,11 @@ class VideoProfileStore(
     constructor(context: Context) : this(
         profilesDir = resolvePersistentProfilesDir(context),
         legacyDir = File(context.filesDir, "video_profiles"),
-    ) {
+    )
+
+    init {
         migrateLegacyProfilesIfNeeded()
+        migratePathKeyedProfilesToFilenameKeys()
     }
 
     companion object {
@@ -62,9 +65,14 @@ class VideoProfileStore(
             val unified = withoutQuery.replace('\\', '/').trimEnd('/')
             val rawSegment = unified.substringAfterLast('/')
             val decoded =
-                try {
-                    URLDecoder.decode(rawSegment, "UTF-8")
-                } catch (_: Exception) {
+                if (rawSegment.contains('%')) {
+                    try {
+                        // Preserve literal '+' characters when percent-decoding URL segments.
+                        URLDecoder.decode(rawSegment.replace("+", "%2B"), "UTF-8")
+                    } catch (_: Exception) {
+                        rawSegment
+                    }
+                } else {
                     rawSegment
                 }.trim()
             if (decoded.isEmpty()) return trimmed
@@ -114,6 +122,51 @@ class VideoProfileStore(
                 val dest = File(profilesDir, legacyFile.name)
                 if (!dest.exists() || legacyFile.lastModified() > dest.lastModified()) {
                     legacyFile.copyTo(dest, overwrite = true)
+                }
+            }
+        }
+    }
+
+    /**
+     * Scans existing profile JSON files hashed under legacy full-path keys (e.g. `smb://...`,
+     * `usb://otg_...`) and migrates them to their canonical filename-based key (`file:<filename>`)
+     * so previously saved settings are never lost when SMB IPs, USB IDs, or folders change.
+     */
+    internal fun migratePathKeyedProfilesToFilenameKeys() {
+        if (!profilesDir.exists() || !profilesDir.isDirectory) return
+        val files = profilesDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }.orEmpty()
+        for (file in files) {
+            runCatching {
+                val json = JSONObject(file.readText(Charsets.UTF_8))
+                val rawKey = json.optString("videoKey", "").trim()
+                val rawTitle = json.optString("title", "").trim()
+                val sourceForKey =
+                    when {
+                        rawKey.isNotEmpty() -> rawKey
+                        rawTitle.isNotEmpty() -> rawTitle
+                        else -> return@runCatching
+                    }
+                val canonicalKey = normalizeKey(sourceForKey)
+                if (canonicalKey.isBlank()) return@runCatching
+                val target = profileFileFor(canonicalKey)
+                if (target.name == file.name) return@runCatching
+
+                val legacyUpdated = json.optLong("updatedAtMs", file.lastModified())
+                if (target.exists() && target.isFile) {
+                    val existingUpdated =
+                        runCatching {
+                            JSONObject(target.readText(Charsets.UTF_8)).optLong("updatedAtMs", target.lastModified())
+                        }.getOrDefault(0L)
+                    if (existingUpdated >= legacyUpdated) {
+                        return@runCatching
+                    }
+                }
+                json.put("videoKey", canonicalKey)
+                val tmp = File(profilesDir, "${target.name}.tmp")
+                tmp.writeText(json.toString(2), Charsets.UTF_8)
+                if (!tmp.renameTo(target)) {
+                    target.writeText(json.toString(2), Charsets.UTF_8)
+                    tmp.delete()
                 }
             }
         }
@@ -385,6 +438,36 @@ class VideoProfileStore(
             if (!tmp.renameTo(target)) {
                 target.writeText(json.toString(2), Charsets.UTF_8)
                 tmp.delete()
+            }
+        }.onFailure { err ->
+            runCatching {
+                android.util.Log.e("VideoProfileStore", "Failed writing profile to $profilesDir: ${err.message}", err)
+            }
+            val fallbackDir = legacyDir
+            if (fallbackDir != null && fallbackDir.canonicalPath != profilesDir.canonicalPath) {
+                runCatching {
+                    if (!fallbackDir.exists()) fallbackDir.mkdirs()
+                    val target = File(fallbackDir, profileFileFor(profile.videoKey).name)
+                    target.writeText(
+                        JSONObject().apply {
+                            put("videoKey", profile.videoKey)
+                            put("title", profile.title)
+                            put("lastPlayedMs", profile.lastPlayedMs)
+                            put("durationMs", profile.durationMs)
+                            if (profile.screenFormat != null) put("screenFormat", profile.screenFormat) else put("screenFormat", JSONObject.NULL)
+                            put("playbackSpeed", profile.playbackSpeed.toDouble())
+                            put("brightness", profile.brightness.toDouble())
+                            put("contrast", profile.contrast.toDouble())
+                            put("saturation", profile.saturation.toDouble())
+                            put("shadows", profile.shadows.toDouble())
+                            put("colorTintHue", profile.colorTintHue.toDouble())
+                            put("colorTintStrength", profile.colorTintStrength.toDouble())
+                            if (profile.passthroughMaskMode != null) put("passthroughMaskMode", profile.passthroughMaskMode) else put("passthroughMaskMode", JSONObject.NULL)
+                            put("updatedAtMs", profile.updatedAtMs)
+                        }.toString(2),
+                        Charsets.UTF_8,
+                    )
+                }
             }
         }
     }

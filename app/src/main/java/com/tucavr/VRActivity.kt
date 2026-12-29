@@ -1787,7 +1787,11 @@ class VRActivity : NativeActivity() {
             }
             returnToBrowserOnPlaybackExit = false
             closeBrowserSession()
-            runOnUiThread { dismissFullStats() }
+            runOnUiThread {
+                dismissFullStats()
+                controlsPresentation?.dismissOpenPopup()
+                modalPresentation?.dismiss()
+            }
         } else if (browserDrivenStart) {
             if (playlistQueueManager.currentPlaylist != null) {
                 playlistQueueManager.clearQueue()
@@ -2317,6 +2321,11 @@ class VRActivity : NativeActivity() {
     fun skipTrack(delta: Int) {
         if (delta == 0) return
         flushActiveVideoProfile()
+        runOnUiThread {
+            controlsPresentation?.dismissOpenPopup()
+            modalPresentation?.dismiss()
+        }
+        requestUiPanelHidden()
         android.util.Log.i(
             "VRActivity",
             "skipTrack(delta=$delta) playlist=${playlistQueueManager.currentPlaylist != null} " +

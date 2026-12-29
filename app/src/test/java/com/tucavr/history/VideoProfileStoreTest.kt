@@ -161,4 +161,44 @@ class VideoProfileStoreTest {
             assertEquals(0.12f, loaded.brightness, 1e-4f)
         }
     }
+
+    @Test
+    fun `migrates legacy full-path json files to filename keys on startup and preserves plus signs`() {
+        val dir = java.nio.file.Files.createTempDirectory("video_profiles_bulk_migrate").toFile()
+        val legacyKey = "smb://192.168.1.10:445/VR/OldFolder/Scene+1_8K.mp4"
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(legacyKey.toByteArray(Charsets.UTF_8))
+        val legacyHash = digest.joinToString("") { "%02x".format(it) }
+        val legacyFile = java.io.File(dir, "$legacyHash.json")
+        legacyFile.writeText(
+            """
+            {
+              "videoKey": "$legacyKey",
+              "title": "Scene+1_8K.mp4",
+              "lastPlayedMs": 45000,
+              "durationMs": 300000,
+              "screenFormat": 7,
+              "playbackSpeed": 0.75,
+              "brightness": 0.15,
+              "contrast": 1.1,
+              "saturation": 1.2,
+              "shadows": -0.05,
+              "colorTintHue": 120.0,
+              "colorTintStrength": 0.2,
+              "passthroughMaskMode": 1,
+              "updatedAtMs": 1700000000000
+            }
+            """.trimIndent(),
+            Charsets.UTF_8,
+        )
+
+        val store = VideoProfileStore(dir)
+        // Open from a completely different USB path with URL encoding
+        val loaded = store.load("http://127.0.0.1:41234/usb/abc/Scene%2B1_8K.mp4")
+        assertNotNull("Expected bulk-migrated profile to load under new path", loaded)
+        assertEquals(45_000L, loaded!!.lastPlayedMs)
+        assertEquals(7, loaded.screenFormat)
+        assertEquals(0.75f, loaded.playbackSpeed, 1e-4f)
+        assertEquals(0.15f, loaded.brightness, 1e-4f)
+        assertEquals(1, loaded.passthroughMaskMode)
+    }
 }

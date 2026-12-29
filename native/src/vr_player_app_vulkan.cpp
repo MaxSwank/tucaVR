@@ -10202,6 +10202,7 @@ void UpdateVideoFrame(AppState& state) {
         state.controlsAlpha = 0.0f;
         state.controlsIdleTime = kUiAutoHideSeconds;
         state.controlsExplicitlyDismissed = true;
+        ::g_requestControlsPanelVisible.store(false);
         ClearVideoImageCache(state);
         state.lastAspectVideoWidth = 0;
         state.lastAspectVideoHeight = 0;
