@@ -646,12 +646,20 @@ impl<S: RangeSource + 'static> Seek for PrefetchReader<S> {
 
 impl<S: RangeSource> Drop for PrefetchReader<S> {
     fn drop(&mut self) {
-        // Se o worker ja caiu sozinho (canal fechado), nao ha nada a
-        // reportar — so tenta dar join mesmo assim.
         if let Fetcher::Worker { cmd_tx, worker, .. } = &mut self.fetcher {
             let _ = cmd_tx.send(Command::Shutdown);
             if let Some(handle) = worker.take() {
-                let _ = handle.join();
+                // In tests, join synchronously so mock sources/counters settle before assertions.
+                // In production, detach the worker so switching tracks does not stall waiting
+                // for an in-flight 12 MB SMB/HTTP read-ahead to finish before opening the next video.
+                #[cfg(test)]
+                {
+                    let _ = handle.join();
+                }
+                #[cfg(not(test))]
+                {
+                    drop(handle);
+                }
             }
         }
     }

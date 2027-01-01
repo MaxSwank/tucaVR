@@ -505,6 +505,9 @@ class VRActivity : NativeActivity() {
 
         // Restore persisted global Volume, Random, and Grid states on app launch
         isRandomSkipEnabled = globalVolumePrefs.getBoolean("global_random_skip", false)
+        globalVolumePrefs.getStringSet("random_played_keys", null)?.let { savedPlayed ->
+            randomSkipDeck.importPlayedKeys(savedPlayed)
+        }
         gridConfig =
             com.tucavr.grid.GridConfig(
                 rows = globalVolumePrefs.getInt("grid_rows", com.tucavr.grid.GridConfig.DEFAULT_ROWS),
@@ -2252,6 +2255,25 @@ class VRActivity : NativeActivity() {
         return isRandomSkipEnabled
     }
 
+    private fun persistRandomPlayedKeys() {
+        globalVolumePrefs
+            .edit()
+            .putStringSet("random_played_keys", randomSkipDeck.exportPlayedKeys())
+            .apply()
+    }
+
+    private fun canonicalSkipKeyFor(source: PlaybackSource): String =
+        when (source) {
+            is PlaybackSource.LocalFile -> com.tucavr.history.VideoProfileStore.normalizeKey(source.path)
+            is PlaybackSource.Smb -> com.tucavr.history.VideoProfileStore.normalizeKey(source.path)
+            is PlaybackSource.Ftp -> com.tucavr.history.VideoProfileStore.normalizeKey(source.path)
+            is PlaybackSource.Sftp -> com.tucavr.history.VideoProfileStore.normalizeKey(source.path)
+            is PlaybackSource.Nfs -> com.tucavr.history.VideoProfileStore.normalizeKey(source.path)
+            is PlaybackSource.Webdav -> com.tucavr.history.VideoProfileStore.normalizeKey(source.path)
+            is PlaybackSource.Dlna -> com.tucavr.history.VideoProfileStore.normalizeKey(source.title.ifBlank { source.url })
+            is PlaybackSource.Http -> com.tucavr.history.VideoProfileStore.normalizeKey(source.url)
+        }
+
     fun setFolderSkipQueue(
         playActions: List<() -> Unit>,
         currentIndex: Int,
@@ -2261,16 +2283,28 @@ class VRActivity : NativeActivity() {
         folderPlaybackSources = sources
         folderSkipIndex = currentIndex
         randomSkipDeck.reset(playActions.size, currentIndex)
+        sources.getOrNull(currentIndex)?.let { src ->
+            randomSkipDeck.markPlayed(canonicalSkipKeyFor(src))
+            persistRandomPlayedKeys()
+        }
     }
 
     private fun resolveNextSkipIndex(
         currentIndex: Int,
         totalCount: Int,
         delta: Int,
+        keys: List<String> = emptyList(),
     ): Int {
         if (totalCount <= 1) return 0
         return if (isRandomSkipEnabled) {
-            randomSkipDeck.nextIndex(currentIndex, totalCount)
+            val next =
+                if (keys.size == totalCount) {
+                    randomSkipDeck.nextIndexForKeys(keys, currentIndex)
+                } else {
+                    randomSkipDeck.nextIndex(currentIndex, totalCount)
+                }
+            persistRandomPlayedKeys()
+            next
         } else {
             (currentIndex + delta).mod(totalCount)
         }
@@ -2341,7 +2375,13 @@ class VRActivity : NativeActivity() {
         }
         if (syncFolderSkipIndexToCurrent() && folderSkipActions.size > 1 && folderSkipIndex in folderSkipActions.indices) {
             val prevIdx = folderSkipIndex
-            var nextIdx = resolveNextSkipIndex(prevIdx, folderSkipActions.size, delta)
+            val queueKeys =
+                if (folderPlaybackSources.size == folderSkipActions.size) {
+                    folderPlaybackSources.map { canonicalSkipKeyFor(it) }
+                } else {
+                    emptyList()
+                }
+            var nextIdx = resolveNextSkipIndex(prevIdx, folderSkipActions.size, delta, queueKeys)
             // Guard against ever reloading the exact same video (e.g. duplicate entries or stale index).
             if (folderPlaybackSources.size == folderSkipActions.size &&
                 nextIdx in folderPlaybackSources.indices &&
@@ -2587,8 +2627,18 @@ class VRActivity : NativeActivity() {
                                 }
                             val nextIdx =
                                 if (isRandomSkipEnabled) {
-                                    randomSkipDeck.reset(updatedQueue.size, -1)
-                                    randomSkipDeck.nextIndex(-1, updatedQueue.size)
+                                    if (updatedSources.size == updatedQueue.size) {
+                                        val picked =
+                                            randomSkipDeck.nextIndexForKeys(
+                                                updatedSources.map { canonicalSkipKeyFor(it) },
+                                                -1,
+                                            )
+                                        persistRandomPlayedKeys()
+                                        picked
+                                    } else {
+                                        randomSkipDeck.reset(updatedQueue.size, -1)
+                                        randomSkipDeck.nextIndex(-1, updatedQueue.size)
+                                    }
                                 } else {
                                     deletedIdx.coerceAtMost(updatedQueue.lastIndex)
                                 }
@@ -2599,8 +2649,18 @@ class VRActivity : NativeActivity() {
                             val queue = fallbackActions!!
                             val nextIdx =
                                 if (isRandomSkipEnabled) {
-                                    randomSkipDeck.reset(queue.size, -1)
-                                    randomSkipDeck.nextIndex(-1, queue.size)
+                                    if (fallbackSources.size == queue.size) {
+                                        val picked =
+                                            randomSkipDeck.nextIndexForKeys(
+                                                fallbackSources.map { canonicalSkipKeyFor(it) },
+                                                -1,
+                                            )
+                                        persistRandomPlayedKeys()
+                                        picked
+                                    } else {
+                                        randomSkipDeck.reset(queue.size, -1)
+                                        randomSkipDeck.nextIndex(-1, queue.size)
+                                    }
                                 } else {
                                     0
                                 }

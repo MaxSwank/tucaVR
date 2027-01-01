@@ -1546,30 +1546,6 @@ class VRControlsPresentation(
             }
         leftGroup.addView(btnColorPalette)
 
-        btnGridMode =
-            VoidIconButton(
-                uiContext,
-                R.drawable.icon_grid,
-                VoidButtonStyle.SECONDARY,
-                isCircular = true,
-                isTransparent = true,
-            ).apply {
-                minimumWidth = secondaryIconPx
-                minimumHeight = secondaryIconPx
-                layoutParams =
-                    LinearLayout.LayoutParams(secondaryIconPx, secondaryIconPx).apply {
-                        leftMargin = VoidTheme.dpToPx(uiContext, 10f)
-                    }
-                contentDescription = uiContext.getString(R.string.player_btn_grid)
-                setOnClickListener {
-                    if (!activity.isGridModeActive) {
-                        activity.enterGridMode()
-                    }
-                    toggleMenu(ControlsMenuType.GRID)
-                }
-            }
-        leftGroup.addView(btnGridMode)
-
         btnMaskMode =
             TextView(uiContext).apply {
                 val padH = VoidTheme.dpToPx(uiContext, 14f)
@@ -1888,6 +1864,30 @@ class VRControlsPresentation(
                 setOnClickListener { activity.cycleDebugStatsMode() }
             }
         rightGroup.addView(btnDebugStats)
+
+        btnGridMode =
+            VoidIconButton(
+                uiContext,
+                R.drawable.icon_grid,
+                VoidButtonStyle.SECONDARY,
+                isCircular = true,
+                isTransparent = true,
+            ).apply {
+                minimumWidth = secondaryIconPx
+                minimumHeight = secondaryIconPx
+                layoutParams =
+                    LinearLayout.LayoutParams(secondaryIconPx, secondaryIconPx).apply {
+                        leftMargin = VoidTheme.dpToPx(uiContext, 10f)
+                    }
+                contentDescription = uiContext.getString(R.string.player_btn_grid)
+                setOnClickListener {
+                    if (!activity.isGridModeActive) {
+                        activity.enterGridMode()
+                    }
+                    toggleMenu(ControlsMenuType.GRID)
+                }
+            }
+        rightGroup.addView(btnGridMode)
 
         controlsRow.addView(rightGroup)
         barPanel.addView(controlsRow)

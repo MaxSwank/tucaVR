@@ -8,6 +8,8 @@ import java.net.URLDecoder
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 data class VideoProfile(
     val videoKey: String,
@@ -35,17 +37,29 @@ data class VideoProfile(
 class VideoProfileStore(
     private val profilesDir: File,
     private val legacyDir: File? = null,
+    private val writeExecutor: ExecutorService? = null,
 ) {
     private val cache = ConcurrentHashMap<String, VideoProfile>()
 
     constructor(context: Context) : this(
         profilesDir = resolvePersistentProfilesDir(context),
         legacyDir = File(context.filesDir, "video_profiles"),
+        writeExecutor =
+            Executors.newSingleThreadExecutor { r ->
+                Thread(r, "VideoProfileStore-IO").apply { isDaemon = true }
+            },
     )
 
     init {
-        migrateLegacyProfilesIfNeeded()
-        migratePathKeyedProfilesToFilenameKeys()
+        val migrateTask = {
+            migrateLegacyProfilesIfNeeded()
+            migratePathKeyedProfilesToFilenameKeys()
+        }
+        if (writeExecutor != null) {
+            writeExecutor.execute(migrateTask)
+        } else {
+            migrateTask()
+        }
     }
 
     companion object {
@@ -403,6 +417,16 @@ class VideoProfileStore(
     }
 
     private fun writeProfileToDisk(profile: VideoProfile) {
+        val writeTask = { writeProfileToDiskSync(profile) }
+        val exec = writeExecutor
+        if (exec != null && !exec.isShutdown) {
+            exec.execute(writeTask)
+        } else {
+            writeTask()
+        }
+    }
+
+    private fun writeProfileToDiskSync(profile: VideoProfile) {
         runCatching {
             if (!profilesDir.exists()) {
                 profilesDir.mkdirs()

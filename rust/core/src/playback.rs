@@ -1096,11 +1096,17 @@ impl PlaybackController {
                         }
                     }
                     crate::demuxer::ReadPacketOutcome::Eof => {
-                        let _ = demuxer.input_context.seek(0, 0..1);
+                        if demuxer.input_context.seek(0, 0..1).is_err() {
+                            let _ = demuxer.input_context.seek(0, ..);
+                        }
                         for sub in &mut inline_subtitles {
                             sub.on_seek();
                         }
                         subtitles_d.drop_unclosed_pgs_on_seek(subtitle_session_gen);
+                        // Increment epoch so video_thread and audio_thread immediately flush
+                        // MediaCodec/AudioDecoder/Oboe and land on frame 0 instead of stalling
+                        // with end-of-file frames waiting for master_clock=0.0 to catch up.
+                        epoch_d.fetch_add(1, Ordering::SeqCst);
                         sync_d.reset();
                         last_good_pos_sec = 0.0;
                         consecutive_read_errors = 0;
