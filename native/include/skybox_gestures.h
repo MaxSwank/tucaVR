@@ -209,6 +209,7 @@ struct ThumbstickInput {
     bool hasActiveMedia = false;
     bool photoActive = false;
     bool isSphereMode = false;
+    float seekJumpSeconds = kSeekJumpSeconds;
 };
 
 struct ThumbstickActionState {
@@ -369,7 +370,8 @@ inline ThumbstickActionResult ResolveThumbstickActions(const ThumbstickInput &in
                         state.horizontalHoldTime = 0.0f;
                         state.scrubStepCooldown = 0.0f;
                         if (state.seekCooldown <= 0.0f) {
-                            out.seekDeltaSeconds = (dir > 0) ? kSeekJumpSeconds : -kSeekJumpSeconds;
+                            const float jumpSec = (in.seekJumpSeconds > 0.0f) ? in.seekJumpSeconds : kSeekJumpSeconds;
+                            out.seekDeltaSeconds = (dir > 0) ? jumpSec : -jumpSec;
                             state.seekCooldown = kSeekRepeatSeconds;
                         }
                     } else {

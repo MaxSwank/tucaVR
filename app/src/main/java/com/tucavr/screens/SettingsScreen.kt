@@ -517,6 +517,16 @@ class SettingsScreen(
                     ),
                 )
                 content.addView(buildLutRow())
+                content.addView(
+                    buildFlagRow(
+                        labelRes = R.string.settings_default_color_label,
+                        descriptionRes = R.string.settings_default_color_description,
+                        flag = FeatureFlags.Flag.DEFAULT_COLOR,
+                        actionButtonTextRes = R.string.settings_default_color_configure_button,
+                        onActionClicked = { activity.openDefaultColorModal() },
+                        onChanged = { enabled -> activity.onDefaultColorEnabledChanged(enabled) },
+                    ),
+                )
             }
             Category.LIGHTING -> {
                 content.addView(buildEnvironmentBrightnessRow())
@@ -597,6 +607,7 @@ class SettingsScreen(
                     ),
                 )
                 content.addView(buildResumePolicyRow())
+                content.addView(buildSeekStepRow())
             }
             Category.CONTROLS -> {
                 content.addView(SettingsCategorySections.buildDominantHandRow(context, activity))
@@ -836,6 +847,46 @@ class SettingsScreen(
                     initialSelectedValue = current,
                     onOptionSelected = { policy ->
                         FeatureFlags.setPlaybackResumePolicy(context, policy)
+                    },
+                )
+            addView(selector)
+        }
+
+    private fun buildSeekStepRow(): LinearLayout =
+        LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams =
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = VoidTheme.dpToPx(context, 16f) }
+
+            addView(
+                VoidText.title(context, context.getString(R.string.settings_seek_step_label), sizeSp = 16f).apply {
+                    setPadding(0, 0, 0, VoidTheme.dpToPx(context, 4f))
+                },
+            )
+            addView(
+                VoidText.body(context, context.getString(R.string.settings_seek_step_desc), sizeSp = 14f, secondary = true).apply {
+                    setPadding(0, 0, 0, VoidTheme.dpToPx(context, 8f))
+                },
+            )
+
+            val currentStep = FeatureFlags.getSeekStepSeconds(context)
+            val selector =
+                VoidSegmentedSelector(
+                    context = context,
+                    options =
+                        listOf(
+                            SegmentOption(5, context.getString(R.string.settings_seek_step_5s)),
+                            SegmentOption(10, context.getString(R.string.settings_seek_step_10s)),
+                            SegmentOption(30, context.getString(R.string.settings_seek_step_30s)),
+                            SegmentOption(60, context.getString(R.string.settings_seek_step_60s)),
+                        ),
+                    initialSelectedValue = currentStep,
+                    onOptionSelected = { seconds ->
+                        FeatureFlags.setSeekStepSeconds(context, seconds)
+                        activity.nativeSetSeekStepSeconds(seconds)
                     },
                 )
             addView(selector)

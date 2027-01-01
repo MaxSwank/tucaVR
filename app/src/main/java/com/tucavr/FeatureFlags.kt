@@ -77,6 +77,9 @@ object FeatureFlags {
         // Flat 2D/SBS/OU video as its own compositor layer instead of the eye buffer (Vulkan only).
         // On: unvalidated on a headset, so the setting stays available for A/B comparison.
         DIRECT_VIDEO_LAYER("direct_video_layer", defaultEnabled = true),
+
+        // Apply user-configured default color grading to videos without a saved color profile.
+        DEFAULT_COLOR("default_color", defaultEnabled = false),
     }
 
     /** Chave usada para persistir o brilho do ambiente 3D/Skybox (0.0f a 1.0f). Padrão: 1.0f (100%). */
@@ -409,6 +412,85 @@ object FeatureFlags {
     const val KEY_UI_PANEL_FOV = "ui_panel_fov"
     const val KEY_UI_PANEL_DISTANCE = "ui_panel_distance"
     const val KEY_PLAYBACK_RESUME_POLICY = "playback_resume_policy"
+    const val KEY_SEEK_STEP_SECONDS = "seek_step_seconds"
+    const val DEFAULT_SEEK_STEP_SECONDS = 10
+    val SEEK_STEP_OPTIONS = listOf(5, 10, 30, 60)
+
+    data class DefaultColorSettings(
+        val brightness: Float = 0.0f,
+        val contrast: Float = 1.0f,
+        val saturation: Float = 1.0f,
+        val shadows: Float = 0.0f,
+        val tintHue: Float = 0.0f,
+        val tintStrength: Float = 0.0f,
+    )
+
+    private const val KEY_DEFAULT_COLOR_BRIGHTNESS = "default_color_brightness"
+    private const val KEY_DEFAULT_COLOR_CONTRAST = "default_color_contrast"
+    private const val KEY_DEFAULT_COLOR_SATURATION = "default_color_saturation"
+    private const val KEY_DEFAULT_COLOR_SHADOWS = "default_color_shadows"
+    private const val KEY_DEFAULT_COLOR_TINT_HUE = "default_color_tint_hue"
+    private const val KEY_DEFAULT_COLOR_TINT_STRENGTH = "default_color_tint_strength"
+
+    fun isDefaultColorEnabled(context: Context): Boolean = isEnabled(context, Flag.DEFAULT_COLOR)
+
+    fun getDefaultColorSettings(context: Context): DefaultColorSettings {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val b = prefs.getFloat(KEY_DEFAULT_COLOR_BRIGHTNESS, 0.0f)
+        val c = prefs.getFloat(KEY_DEFAULT_COLOR_CONTRAST, 1.0f)
+        val s = prefs.getFloat(KEY_DEFAULT_COLOR_SATURATION, 1.0f)
+        val sh = prefs.getFloat(KEY_DEFAULT_COLOR_SHADOWS, 0.0f)
+        val h = prefs.getFloat(KEY_DEFAULT_COLOR_TINT_HUE, 0.0f)
+        val t = prefs.getFloat(KEY_DEFAULT_COLOR_TINT_STRENGTH, 0.0f)
+        return DefaultColorSettings(
+            brightness = if (b.isFinite()) b.coerceIn(-0.5f, 0.5f) else 0.0f,
+            contrast = if (c.isFinite()) c.coerceIn(0.5f, 1.5f) else 1.0f,
+            saturation = if (s.isFinite()) s.coerceIn(0.0f, 2.0f) else 1.0f,
+            shadows = if (sh.isFinite()) sh.coerceIn(-0.5f, 0.5f) else 0.0f,
+            tintHue = if (h.isFinite()) ((h % 360f) + 360f) % 360f else 0.0f,
+            tintStrength = if (t.isFinite()) t.coerceIn(0.0f, 1.0f) else 0.0f,
+        )
+    }
+
+    fun setDefaultColorSettings(
+        context: Context,
+        brightness: Float,
+        contrast: Float,
+        saturation: Float,
+        shadows: Float,
+        tintHue: Float,
+        tintStrength: Float,
+    ) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putFloat(KEY_DEFAULT_COLOR_BRIGHTNESS, if (brightness.isFinite()) brightness.coerceIn(-0.5f, 0.5f) else 0.0f)
+            .putFloat(KEY_DEFAULT_COLOR_CONTRAST, if (contrast.isFinite()) contrast.coerceIn(0.5f, 1.5f) else 1.0f)
+            .putFloat(KEY_DEFAULT_COLOR_SATURATION, if (saturation.isFinite()) saturation.coerceIn(0.0f, 2.0f) else 1.0f)
+            .putFloat(KEY_DEFAULT_COLOR_SHADOWS, if (shadows.isFinite()) shadows.coerceIn(-0.5f, 0.5f) else 0.0f)
+            .putFloat(KEY_DEFAULT_COLOR_TINT_HUE, if (tintHue.isFinite()) ((tintHue % 360f) + 360f) % 360f else 0.0f)
+            .putFloat(KEY_DEFAULT_COLOR_TINT_STRENGTH, if (tintStrength.isFinite()) tintStrength.coerceIn(0.0f, 1.0f) else 0.0f)
+            .apply()
+    }
+
+    /** Returns the user-selected skip forward/backward interval in seconds (5, 10, 30, or 60). Default: 10. */
+    fun getSeekStepSeconds(context: Context): Int {
+        val saved =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(KEY_SEEK_STEP_SECONDS, DEFAULT_SEEK_STEP_SECONDS)
+        return if (saved in SEEK_STEP_OPTIONS) saved else DEFAULT_SEEK_STEP_SECONDS
+    }
+
+    /** Persists the skip forward/backward interval in seconds (5, 10, 30, or 60). */
+    fun setSeekStepSeconds(
+        context: Context,
+        seconds: Int,
+    ) {
+        val valid = if (seconds in SEEK_STEP_OPTIONS) seconds else DEFAULT_SEEK_STEP_SECONDS
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_SEEK_STEP_SECONDS, valid)
+            .apply()
+    }
 
     /** Lê o FOV angular horizontal da superfície cilíndrica da UI em graus (50°, 80°, 100°). Padrão: 80°. */
     fun getUiPanelFov(context: Context): Float =

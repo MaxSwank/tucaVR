@@ -24,6 +24,7 @@ data class VideoProfile(
     val shadows: Float = 0.0f,
     val colorTintHue: Float = 0.0f,
     val colorTintStrength: Float = 0.0f,
+    val hasCustomColor: Boolean = false,
     val passthroughMaskMode: Int? = null,
     val updatedAtMs: Long,
 )
@@ -241,6 +242,18 @@ class VideoProfileStore(
             val safeHue = if (rawHue.isFinite()) ((rawHue % 360f) + 360f) % 360f else 0.0f
             val rawStrength = json.optDouble("colorTintStrength", 0.0).toFloat()
             val safeStrength = if (rawStrength.isFinite()) rawStrength.coerceIn(0.0f, 1.0f) else 0.0f
+            val inferredCustomColor =
+                kotlin.math.abs(safeBrightness) > 0.001f ||
+                    kotlin.math.abs(safeContrast - 1.0f) > 0.001f ||
+                    kotlin.math.abs(safeSaturation - 1.0f) > 0.001f ||
+                    kotlin.math.abs(safeShadows) > 0.001f ||
+                    safeStrength > 0.001f
+            val hasCustomColor =
+                if (json.has("hasCustomColor") && !json.isNull("hasCustomColor")) {
+                    json.optBoolean("hasCustomColor", inferredCustomColor)
+                } else {
+                    inferredCustomColor
+                }
             val rawMaskMode =
                 if (json.has("passthroughMaskMode") && !json.isNull("passthroughMaskMode")) {
                     json.optInt("passthroughMaskMode", -1).takeIf { it in 0..2 }
@@ -261,6 +274,7 @@ class VideoProfileStore(
                     shadows = safeShadows,
                     colorTintHue = safeHue,
                     colorTintStrength = safeStrength,
+                    hasCustomColor = hasCustomColor,
                     passthroughMaskMode = rawMaskMode,
                     updatedAtMs = json.optLong("updatedAtMs", 0L).coerceAtLeast(0L),
                 )
@@ -285,6 +299,7 @@ class VideoProfileStore(
         shadows: Float = load(videoKey)?.shadows ?: 0.0f,
         colorTintHue: Float = load(videoKey)?.colorTintHue ?: 0.0f,
         colorTintStrength: Float = load(videoKey)?.colorTintStrength ?: 0.0f,
+        hasCustomColor: Boolean = load(videoKey)?.hasCustomColor ?: false,
         passthroughMaskMode: Int? = load(videoKey)?.passthroughMaskMode,
         updatedAtMs: Long = System.currentTimeMillis(),
     ): VideoProfile {
@@ -314,6 +329,7 @@ class VideoProfileStore(
                 shadows = safeShadows,
                 colorTintHue = safeHue,
                 colorTintStrength = safeStrength,
+                hasCustomColor = hasCustomColor,
                 passthroughMaskMode = safeMaskMode,
                 updatedAtMs = updatedAtMs,
             )
@@ -390,6 +406,7 @@ class VideoProfileStore(
             shadows = shadows,
             colorTintHue = colorTintHue,
             colorTintStrength = colorTintStrength,
+            hasCustomColor = true,
         )
     }
 
@@ -449,6 +466,7 @@ class VideoProfileStore(
                     put("shadows", profile.shadows.toDouble())
                     put("colorTintHue", profile.colorTintHue.toDouble())
                     put("colorTintStrength", profile.colorTintStrength.toDouble())
+                    put("hasCustomColor", profile.hasCustomColor)
                     if (profile.passthroughMaskMode != null) {
                         put("passthroughMaskMode", profile.passthroughMaskMode)
                     } else {

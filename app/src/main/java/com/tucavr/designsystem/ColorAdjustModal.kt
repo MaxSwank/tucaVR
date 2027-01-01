@@ -64,6 +64,7 @@ class ColorAdjustModal(
     private val onDeletePreset: (String) -> List<ColorPreset> = { emptyList() },
     private val onShowKeyboard: (KeyboardBinding) -> Unit = {},
     private val onHideKeyboard: () -> Unit = {},
+    private val centerPanel: Boolean = false,
 ) : FrameLayout(context) {
     private var brightness: Float = initialBrightness.coerceIn(-0.5f, 0.5f)
     private var contrast: Float = initialContrast.coerceIn(0.5f, 1.5f)
@@ -108,7 +109,7 @@ class ColorAdjustModal(
                 orientation = LinearLayout.VERTICAL
                 layoutParams =
                     LayoutParams(panelWidth, LayoutParams.WRAP_CONTENT).apply {
-                        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                        gravity = if (centerPanel) Gravity.CENTER else (Gravity.END or Gravity.CENTER_VERTICAL)
                         rightMargin = 0
                     }
                 background =

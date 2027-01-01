@@ -799,6 +799,7 @@ Java_com_tucavr_VRActivity_nativeGetFoveationMode(JNIEnv*, jobject) {
 extern std::atomic<bool> g_resetScreenPositionRequested;
 extern std::atomic<bool> g_bedModeEnabled;
 extern std::atomic<int32_t> g_dominantHandMode;
+extern std::atomic<float> g_seekStepSeconds;
 extern std::atomic<bool> g_recenterRequested;
 extern std::atomic<float> g_screenCurvature;
 extern std::atomic<bool> g_screenCurvatureDirty;
@@ -950,6 +951,12 @@ Java_com_tucavr_VRActivity_nativeGetBedMode(JNIEnv*, jobject) {
 extern "C" JNIEXPORT void JNICALL
 Java_com_tucavr_VRActivity_nativeSetDominantHand(JNIEnv*, jobject, jint mode) {
     g_dominantHandMode.store(static_cast<int32_t>(vrplayer::SanitizeDominantHandMode(static_cast<int32_t>(mode))));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_tucavr_VRActivity_nativeSetSeekStepSeconds(JNIEnv*, jobject, jint seconds) {
+    const float clamped = std::clamp(static_cast<float>(seconds), 1.0f, 300.0f);
+    g_seekStepSeconds.store(clamped, std::memory_order_relaxed);
 }
 
 extern "C" JNIEXPORT void JNICALL

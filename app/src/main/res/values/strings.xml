@@ -1004,6 +1004,15 @@
     <string name="player_btn_mask_alpha">Alpha</string>
     <string name="player_btn_mask_chroma">Chroma</string>
     <string name="player_btn_mask_toggle_desc">Toggle Chroma / Packed Alpha</string>
+    <string name="settings_seek_step_label">Skip Interval</string>
+    <string name="settings_seek_step_desc">Seconds to skip forward or backward with the thumbstick.</string>
+    <string name="settings_seek_step_5s">5s</string>
+    <string name="settings_seek_step_10s">10s</string>
+    <string name="settings_seek_step_30s">30s</string>
+    <string name="settings_seek_step_60s">60s</string>
+    <string name="settings_default_color_label">Default Color</string>
+    <string name="settings_default_color_description">Apply a custom default color setting to videos that do not have a saved color profile.</string>
+    <string name="settings_default_color_configure_button">Configure Default Color…</string>
     <string name="grid_modal_title">Grid Mode</string>
     <string name="grid_rows_label">Rows:</string>
     <string name="grid_cols_label">Cols:</string>

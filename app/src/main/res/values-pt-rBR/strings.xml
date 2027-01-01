@@ -992,6 +992,15 @@
     <string name="player_btn_mask_alpha">Alpha</string>
     <string name="player_btn_mask_chroma">Chroma</string>
     <string name="player_btn_mask_toggle_desc">Alternar Chroma / Packed Alpha</string>
+    <string name="settings_seek_step_label">Intervalo de Avanço</string>
+    <string name="settings_seek_step_desc">Segundos para avançar ou retroceder com o analógico.</string>
+    <string name="settings_seek_step_5s">5s</string>
+    <string name="settings_seek_step_10s">10s</string>
+    <string name="settings_seek_step_30s">30s</string>
+    <string name="settings_seek_step_60s">60s</string>
+    <string name="settings_default_color_label">Cor Padrão</string>
+    <string name="settings_default_color_description">Aplica um ajuste de cor padrão para vídeos que não possuem perfil de cor salvo.</string>
+    <string name="settings_default_color_configure_button">Configurar Cor Padrão…</string>
     <string name="grid_modal_title">Modo Grade</string>
     <string name="grid_rows_label">Linhas:</string>
     <string name="grid_cols_label">Colunas:</string>

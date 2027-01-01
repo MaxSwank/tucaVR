@@ -10,6 +10,7 @@ extern std::atomic<bool> g_resetScreenPositionRequested;
 extern std::atomic<bool> g_setScreenTransformRequested;
 extern std::atomic<bool> g_bedModeEnabled;
 extern std::atomic<int32_t> g_dominantHandMode;
+extern std::atomic<float> g_seekStepSeconds;
 extern std::atomic<bool> g_recenterRequested;
 extern std::atomic<float> g_screenCurvature;
 extern std::atomic<bool> g_screenCurvatureDirty;
@@ -1980,13 +1981,14 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
 
             // Seeking the hovered Grid tile forward/backward is ONLY allowed while holding Secondary (Grip).
             if (anyGripHeld && !anyPrimaryTriggerHeld) {
+                const float gridSeekStep = ::g_seekStepSeconds.load(std::memory_order_relaxed);
                 const bool crossedRight = (gStickX > 0.55f) && (state.prevGridStickX <= 0.35f);
                 const bool crossedLeft = (gStickX < -0.55f) && (state.prevGridStickX >= -0.35f);
                 if (crossedRight) {
-                    NotifyGridSeekHovered(state, 10.0f);
+                    NotifyGridSeekHovered(state, gridSeekStep);
                     FireHaptic(state, activeHapticPath, 0.28f, 15000000 /* 15ms */);
                 } else if (crossedLeft) {
-                    NotifyGridSeekHovered(state, -10.0f);
+                    NotifyGridSeekHovered(state, -gridSeekStep);
                     FireHaptic(state, activeHapticPath, 0.28f, 15000000 /* 15ms */);
                 }
                 state.prevGridStickX = gStickX;
@@ -1998,6 +2000,7 @@ inline void UpdateInteraction(AppState& state, XrTime predictedDisplayTime, XrVe
         }
     } else {
         vrplayer::ThumbstickInput stickIn{};
+        stickIn.seekJumpSeconds = ::g_seekStepSeconds.load(std::memory_order_relaxed);
         stickIn.leftX = leftStick.currentState.x;
         stickIn.leftY = leftStick.currentState.y;
         stickIn.rightX = rightStick.currentState.x;

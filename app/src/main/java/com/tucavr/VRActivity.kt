@@ -694,6 +694,7 @@ class VRActivity : NativeActivity() {
 
         nativeSetHandTrackingEnabled(FeatureFlags.isEnabled(this, FeatureFlags.Flag.HAND_TRACKING))
         nativeSetDominantHand(FeatureFlags.getDominantHandMode(this).id)
+        nativeSetSeekStepSeconds(FeatureFlags.getSeekStepSeconds(this))
 
         isDebugStatsEnabled = FeatureFlags.isEnabled(this, FeatureFlags.Flag.DEBUG_STATS_PANEL)
         refreshNativeDebugStatsStream()
@@ -1975,6 +1976,7 @@ class VRActivity : NativeActivity() {
         private set
     var activeVideoTintStrength: Float = 0.0f
         private set
+    private var activeVideoHasCustomColor: Boolean = false
     var activeVideoPassthroughMaskMode: Int? = null
         private set
     private var lastProfileSaveAtMs: Long = 0L
@@ -1994,6 +1996,83 @@ class VRActivity : NativeActivity() {
         }
     }
 
+    fun openDefaultColorModal() {
+        runOnUiThread {
+            prepareCenteredModal()
+            modalPresentation?.showDefaultColorModal()
+        }
+    }
+
+    fun onDefaultColorEnabledChanged(enabled: Boolean) {
+        if (activeVideoProfileKey == null || activeVideoHasCustomColor) return
+        val c =
+            if (enabled) {
+                FeatureFlags.getDefaultColorSettings(this)
+            } else {
+                FeatureFlags.DefaultColorSettings()
+            }
+        applyActiveColorWithoutMarkingCustom(
+            c.brightness,
+            c.contrast,
+            c.saturation,
+            c.shadows,
+            c.tintHue,
+            c.tintStrength,
+        )
+    }
+
+    fun onDefaultColorSettingsChanged(
+        brightness: Float,
+        contrast: Float,
+        saturation: Float,
+        shadows: Float,
+        tintHue: Float,
+        tintStrength: Float,
+    ) {
+        if (activeVideoProfileKey == null || activeVideoHasCustomColor) return
+        if (!FeatureFlags.isDefaultColorEnabled(this)) return
+        applyActiveColorWithoutMarkingCustom(
+            brightness,
+            contrast,
+            saturation,
+            shadows,
+            tintHue,
+            tintStrength,
+        )
+    }
+
+    private fun applyActiveColorWithoutMarkingCustom(
+        brightness: Float,
+        contrast: Float,
+        saturation: Float,
+        shadows: Float,
+        tintHue: Float,
+        tintStrength: Float,
+    ) {
+        activeVideoBrightness = if (brightness.isFinite()) brightness.coerceIn(-0.5f, 0.5f) else 0.0f
+        activeVideoContrast = if (contrast.isFinite()) contrast.coerceIn(0.5f, 1.5f) else 1.0f
+        activeVideoSaturation = if (saturation.isFinite()) saturation.coerceIn(0.0f, 2.0f) else 1.0f
+        activeVideoShadows = if (shadows.isFinite()) shadows.coerceIn(-0.5f, 0.5f) else 0.0f
+        activeVideoTintHue = if (tintHue.isFinite()) ((tintHue % 360f) + 360f) % 360f else 0.0f
+        activeVideoTintStrength = if (tintStrength.isFinite()) tintStrength.coerceIn(0.0f, 1.0f) else 0.0f
+        nativeSetColorAdjustments(
+            activeVideoBrightness,
+            activeVideoContrast,
+            activeVideoSaturation,
+            activeVideoShadows,
+            activeVideoTintHue,
+            activeVideoTintStrength,
+        )
+        controlsPresentation?.syncColorAdjustments(
+            activeVideoBrightness,
+            activeVideoContrast,
+            activeVideoSaturation,
+            activeVideoShadows,
+            activeVideoTintHue,
+            activeVideoTintStrength,
+        )
+    }
+
     fun onVideoColorAdjustmentsChanged(
         brightness: Float,
         contrast: Float,
@@ -2002,6 +2081,7 @@ class VRActivity : NativeActivity() {
         tintHue: Float,
         tintStrength: Float,
     ) {
+        activeVideoHasCustomColor = true
         activeVideoBrightness = if (brightness.isFinite()) brightness.coerceIn(-0.5f, 0.5f) else 0.0f
         activeVideoContrast = if (contrast.isFinite()) contrast.coerceIn(0.5f, 1.5f) else 1.0f
         activeVideoSaturation = if (saturation.isFinite()) saturation.coerceIn(0.0f, 2.0f) else 1.0f
@@ -2077,6 +2157,7 @@ class VRActivity : NativeActivity() {
                 shadows = activeVideoShadows,
                 colorTintHue = activeVideoTintHue,
                 colorTintStrength = activeVideoTintStrength,
+                hasCustomColor = activeVideoHasCustomColor,
                 passthroughMaskMode = activeVideoPassthroughMaskMode,
                 updatedAtMs = now,
             )
@@ -2101,6 +2182,7 @@ class VRActivity : NativeActivity() {
             shadows = activeVideoShadows,
             colorTintHue = activeVideoTintHue,
             colorTintStrength = activeVideoTintStrength,
+            hasCustomColor = activeVideoHasCustomColor,
             passthroughMaskMode = activeVideoPassthroughMaskMode,
             updatedAtMs = now,
         )
@@ -2123,12 +2205,32 @@ class VRActivity : NativeActivity() {
         activeVideoProfileTitle = title
         activeVideoScreenFormat = existingProfile?.screenFormat
         activeVideoPlaybackSpeed = existingProfile?.playbackSpeed ?: 1.0f
-        activeVideoBrightness = existingProfile?.brightness ?: 0.0f
-        activeVideoContrast = existingProfile?.contrast ?: 1.0f
-        activeVideoSaturation = existingProfile?.saturation ?: 1.0f
-        activeVideoShadows = existingProfile?.shadows ?: 0.0f
-        activeVideoTintHue = existingProfile?.colorTintHue ?: 0.0f
-        activeVideoTintStrength = existingProfile?.colorTintStrength ?: 0.0f
+        if (existingProfile?.hasCustomColor == true) {
+            activeVideoHasCustomColor = true
+            activeVideoBrightness = existingProfile.brightness
+            activeVideoContrast = existingProfile.contrast
+            activeVideoSaturation = existingProfile.saturation
+            activeVideoShadows = existingProfile.shadows
+            activeVideoTintHue = existingProfile.colorTintHue
+            activeVideoTintStrength = existingProfile.colorTintStrength
+        } else if (FeatureFlags.isDefaultColorEnabled(this)) {
+            val defaultColor = FeatureFlags.getDefaultColorSettings(this)
+            activeVideoHasCustomColor = false
+            activeVideoBrightness = defaultColor.brightness
+            activeVideoContrast = defaultColor.contrast
+            activeVideoSaturation = defaultColor.saturation
+            activeVideoShadows = defaultColor.shadows
+            activeVideoTintHue = defaultColor.tintHue
+            activeVideoTintStrength = defaultColor.tintStrength
+        } else {
+            activeVideoHasCustomColor = false
+            activeVideoBrightness = 0.0f
+            activeVideoContrast = 1.0f
+            activeVideoSaturation = 1.0f
+            activeVideoShadows = 0.0f
+            activeVideoTintHue = 0.0f
+            activeVideoTintStrength = 0.0f
+        }
         activeVideoPassthroughMaskMode = existingProfile?.passthroughMaskMode
         lastMediaProgressCurrent = resolvedResumeMs / 1000f
         lastMediaProgressTotal = 0f
@@ -2943,6 +3045,7 @@ class VRActivity : NativeActivity() {
             activeVideoShadows = 0.0f
             activeVideoTintHue = 0.0f
             activeVideoTintStrength = 0.0f
+            activeVideoHasCustomColor = false
             activeVideoPassthroughMaskMode = null
             nativeSetColorAdjustments(0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f)
             controlsPresentation?.syncColorAdjustments(0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f)
@@ -4172,6 +4275,8 @@ class VRActivity : NativeActivity() {
 
     // Issue #67: Dominant hand mode (0=Auto, 1=Right, 2=Left) and network connect timeout (seconds)
     external fun nativeSetDominantHand(mode: Int)
+
+    external fun nativeSetSeekStepSeconds(seconds: Int)
 
     external fun nativeSetNetworkConnectTimeoutSecs(seconds: Int)
 }

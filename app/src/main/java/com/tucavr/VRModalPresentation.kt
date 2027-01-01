@@ -330,6 +330,46 @@ class VRModalPresentation(
     }
 
     /**
+     * Displays the Color & Picture picker modal centered on the modal quad so the user can
+     * configure their global Default Color setting (used for videos without a saved color profile).
+     */
+    fun showDefaultColorModal() {
+        val current = FeatureFlags.getDefaultColorSettings(uiContext)
+        val modal =
+            com.tucavr.designsystem.ColorAdjustModal(
+                context = uiContext,
+                initialBrightness = current.brightness,
+                initialContrast = current.contrast,
+                initialSaturation = current.saturation,
+                initialShadows = current.shadows,
+                initialTintHue = current.tintHue,
+                initialTintStrength = current.tintStrength,
+                onChanged = { b, c, s, sh, h, t ->
+                    FeatureFlags.setDefaultColorSettings(uiContext, b, c, s, sh, h, t)
+                    activity.onDefaultColorSettingsChanged(b, c, s, sh, h, t)
+                },
+                onReset = {
+                    FeatureFlags.setDefaultColorSettings(uiContext, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f)
+                    activity.onDefaultColorSettingsChanged(0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f)
+                },
+                onToggleOriginal = { showOriginal ->
+                    activity.previewOriginalColors(showOriginal)
+                },
+                onDismiss = {
+                    activity.hideNativeKeyboard()
+                    dismissModal()
+                },
+                initialPresets = activity.colorPresetStore.list(),
+                onSavePreset = { preset -> activity.colorPresetStore.save(preset) },
+                onDeletePreset = { name -> activity.colorPresetStore.delete(name) },
+                onShowKeyboard = { binding -> activity.showNativeKeyboardFor(binding) },
+                onHideKeyboard = { activity.hideNativeKeyboard() },
+                centerPanel = true,
+            )
+        showModal(modal)
+    }
+
+    /**
      * Prepara e exibe o modal de configurações e estilo do Passthrough ([PassthroughSettingsModal]).
      */
     fun showPassthroughSettingsModal() {

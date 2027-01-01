@@ -995,6 +995,15 @@
     <string name="player_btn_mask_alpha">Alpha</string>
     <string name="player_btn_mask_chroma">Chroma</string>
     <string name="player_btn_mask_toggle_desc">Alternar Chroma / Packed Alpha</string>
+    <string name="settings_seek_step_label">Intervalo de Salto</string>
+    <string name="settings_seek_step_desc">Segundos para avanzar o retroceder con el joystick.</string>
+    <string name="settings_seek_step_5s">5s</string>
+    <string name="settings_seek_step_10s">10s</string>
+    <string name="settings_seek_step_30s">30s</string>
+    <string name="settings_seek_step_60s">60s</string>
+    <string name="settings_default_color_label">Color Predeterminado</string>
+    <string name="settings_default_color_description">Aplica un ajuste de color predeterminado a los videos sin perfil de color guardado.</string>
+    <string name="settings_default_color_configure_button">Configurar Color Predeterminado…</string>
     <string name="grid_modal_title">Modo Cuadrícula</string>
     <string name="grid_rows_label">Filas:</string>
     <string name="grid_cols_label">Columnas:</string>
