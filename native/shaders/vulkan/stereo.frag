@@ -143,39 +143,11 @@ void main() {
 
     // Calculo de Alpha: composicao do hemisferio, Chroma Key ou Packed Alpha (DeoVR/HereSphere)
     float finalAlpha = hemisphereAlpha;
-    if (vChromaKeyEnabled == 1) {
-        vec3 keyColor = vec3(
-            float((vChromaColorRgb >> 16) & 0xFFu) / 255.0,
-            float((vChromaColorRgb >> 8) & 0xFFu) / 255.0,
-            float(vChromaColorRgb & 0xFFu) / 255.0
-        );
-        vec3 ycbcr = RgbToYcbcr(color);
-        vec3 keyYcbcr = RgbToYcbcr(keyColor);
-
-        // Distancia cromatica + luminancia adaptativa para suportar Cinza/Preto/Branco
-        float keyChromaLen = length(keyYcbcr.yz);
-        float lumaWeight = mix(1.0, 0.15, smoothstep(0.04, 0.16, keyChromaLen));
-        vec3 deltaYcbcr = vec3(
-            (ycbcr.x - keyYcbcr.x) * lumaWeight,
-            ycbcr.y - keyYcbcr.y,
-            ycbcr.z - keyYcbcr.z
-        );
-        float diff = length(deltaYcbcr);
-        float chromaAlpha = smoothstep(vChromaSimilarity, vChromaSimilarity + vChromaSmoothness, diff);
-
-        // Despill adaptativo para evitar bordas esverdeadas, azuladas ou avermelhadas
-        if (keyColor.g > keyColor.r && keyColor.g > keyColor.b) {
-            float spill = max(0.0, color.g - max(color.r, color.b));
-            color.g -= spill * (1.0 - chromaAlpha);
-        } else if (keyColor.b > keyColor.r && keyColor.b > keyColor.g) {
-            float spill = max(0.0, color.b - max(color.r, color.g));
-            color.b -= spill * (1.0 - chromaAlpha);
-        } else if (keyColor.r > keyColor.g && keyColor.r > keyColor.b) {
-            float spill = max(0.0, color.r - max(color.g, color.b));
-            color.r -= spill * (1.0 - chromaAlpha);
-        }
-        finalAlpha *= chromaAlpha;
-    } else if (vChromaKeyEnabled == 2 && vStereoLayout == 1) {
+    int chromaMode = vChromaKeyEnabled & 0xFF;
+    if (chromaMode == 1) {
+        finalAlpha *= ComputeChromaKey(
+            color, vChromaKeyEnabled, vChromaColorRgb, vChromaSimilarity, vChromaSmoothness);
+    } else if (chromaMode == 2 && vStereoLayout == 1) {
         // Modo 2: DeoVR / HereSphere 6-Segment Packed Alpha
         // Desempacota a máscara alfa embutida nos 4 cantos e 2 cunhas centrais do frame SBS 2:1
         vec2 alphaUv;
@@ -242,8 +214,15 @@ void main() {
         // Remove ruído de compressão do fundo preservando faixa dinâmica útil
         float cleanMask = max(0.0, choked - cutoff) / max(0.001, 1.0 - cutoff);
 
-        // Curva de opacidade gama reforçada: corpos e mechas ficam 100% sólidos, fios finos ganham densidade natural
-        float maskAlpha = clamp(pow(cleanMask, 0.90) * opacityMult, 0.0, 1.0);
+        // Configurable edge falloff (0.0 = sharp/hard edge, 0.30 = balanced default, 1.0 = wide soft feather)
+        float falloff = float((vChromaKeyEnabled >> 8) & 0xFF) / 255.0;
+        float gamma = mix(0.35, 2.20, falloff);
+        float softMask = pow(cleanMask, gamma);
+        if (falloff > 0.01) {
+            float softEdge = smoothstep(0.0, mix(0.15, 1.0, falloff), cleanMask);
+            softMask = mix(softMask, softEdge, falloff * 0.5);
+        }
+        float maskAlpha = clamp(softMask * opacityMult, 0.0, 1.0);
 
         finalAlpha *= maskAlpha;
     }

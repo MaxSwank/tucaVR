@@ -36,6 +36,7 @@ import com.tucavr.browser.engine.VRBrowserController
 import com.tucavr.browser.presentation.VRWebBrowserPresentation
 import com.tucavr.chroma.PackedAlphaDetector
 import com.tucavr.chroma.PassthroughMaskMode
+import com.tucavr.download.toDownloadInternalUri
 import com.tucavr.codec.CodecCapabilityManager
 import com.tucavr.debug.DebugTelemetryExporter
 import com.tucavr.debug.VRLog
@@ -686,6 +687,9 @@ class VRActivity : NativeActivity() {
             nativeSetChromaKeyColor(FeatureFlags.getChromaKeyColor(this))
             nativeSetChromaKeySimilarity(FeatureFlags.getChromaKeySimilarity(this))
             nativeSetChromaKeySmoothness(FeatureFlags.getChromaKeySmoothness(this))
+            nativeSetChromaKeyMinSaturation(FeatureFlags.getChromaKeyMinSaturation(this))
+            nativeSetChromaKeyLumaWeight(FeatureFlags.getChromaKeyLumaWeight(this))
+            nativeSetChromaKeyDespill(FeatureFlags.getChromaKeyDespill(this))
         }
 
         nativeSetSpatialAudioMode(FeatureFlags.getSpatialAudioMode(this))
@@ -1858,21 +1862,34 @@ class VRActivity : NativeActivity() {
     private fun applyPassthroughMaskForSource(source: PlaybackSource) {
         val title = resolveSourceTitle(source)
         val savedOverride = activeVideoPassthroughMaskMode
+        val isPackedAlpha = PackedAlphaDetector.isPackedAlpha(title)
+        val isPassthroughNamed = title.contains("passthrough", ignoreCase = true)
+
+        // Passthrough is strictly per-video: use the video's saved profile setting if present,
+        // otherwise auto-enable only for _alpha / Passthrough-named videos and keep OFF for normal videos.
+        val effectivePassthrough =
+            activeVideoPassthroughEnabled ?: (isPackedAlpha || isPassthroughNamed)
+        activeVideoEffectivePassthrough = effectivePassthrough
+        nativeSetPassthroughEnabled(effectivePassthrough)
+        runOnUiThread {
+            controlsPresentation?.updatePassthroughState(effectivePassthrough)
+        }
+
         val effectiveMode =
             when {
                 savedOverride != null -> savedOverride
-                PackedAlphaDetector.isPackedAlpha(title) -> PassthroughMaskMode.PACKED_ALPHA.id
-                else -> {
-                    val userMode = FeatureFlags.getPassthroughMaskMode(this)
-                    if (userMode == PassthroughMaskMode.PACKED_ALPHA.id) {
-                        PassthroughMaskMode.OFF.id
-                    } else {
-                        userMode
-                    }
-                }
+                isPackedAlpha -> PassthroughMaskMode.PACKED_ALPHA.id
+                isPassthroughNamed -> PassthroughMaskMode.CHROMA_KEY.id
+                else -> PassthroughMaskMode.OFF.id
             }
         applyPassthroughMaskModeNative(effectiveMode)
         syncPassthroughMaskToggleUi(effectiveMode, title)
+        // If this video is using Chroma Key (e.g. a blue-screen or green-screen Passthrough video)
+        // and does not yet have a saved per-video chroma color, automatically sample the frame to
+        // detect the exact screen color (e.g. #2C5793 steel blue or #00FF00 green).
+        if (effectiveMode == PassthroughMaskMode.CHROMA_KEY.id && activeVideoChromaKeyColor == null) {
+            autoDetectAndApplyChromaForCurrentVideo(activeVideoProfileKey)
+        }
     }
 
     private fun applyPassthroughMaskModeNative(mode: Int) {
@@ -1882,53 +1899,197 @@ class VRActivity : NativeActivity() {
                 nativeSetChromaKeySimilarity(FeatureFlags.getPackedAlphaOpacityMultiplier(this))
                 nativeSetChromaKeySmoothness(FeatureFlags.getPackedAlphaCutoff(this))
                 nativeSetChromaKeyColor(FeatureFlags.getPackedAlphaChoke(this))
+                nativeSetPackedAlphaFalloff(FeatureFlags.getPackedAlphaFalloff(this))
             }
             PassthroughMaskMode.CHROMA_KEY.id -> {
-                nativeSetChromaKeyColor(FeatureFlags.getChromaKeyColor(this))
-                nativeSetChromaKeySimilarity(FeatureFlags.getChromaKeySimilarity(this))
-                nativeSetChromaKeySmoothness(FeatureFlags.getChromaKeySmoothness(this))
+                nativeSetChromaKeyColor(getEffectiveChromaKeyColor())
+                nativeSetChromaKeySimilarity(getEffectiveChromaKeySimilarity())
+                nativeSetChromaKeySmoothness(getEffectiveChromaKeySmoothness())
+                nativeSetChromaKeyMinSaturation(getEffectiveChromaKeyMinSaturation())
+                nativeSetChromaKeyLumaWeight(getEffectiveChromaKeyLumaWeight())
+                nativeSetChromaKeyDespill(getEffectiveChromaKeyDespill())
             }
+        }
+    }
+
+    private fun autoDetectAndApplyChromaForCurrentVideo(expectedProfileKey: String?) {
+        detectCurrentVideoChromaKey { detected ->
+            if (detected == null || detected.confidence < 0.25f) return@detectCurrentVideoChromaKey
+            if (expectedProfileKey != null && activeVideoProfileKey != expectedProfileKey) return@detectCurrentVideoChromaKey
+            if (nativeGetChromaKeyMode() != PassthroughMaskMode.CHROMA_KEY.id) return@detectCurrentVideoChromaKey
+
+            val color = detected.colorRgb and 0x00FFFFFF
+            val sim = detected.suggestedSimilarity.coerceIn(0.15f, 0.65f)
+            activeVideoChromaKeyColor = color
+            activeVideoChromaKeySimilarity = sim
+            nativeSetChromaKeyColor(color)
+            nativeSetChromaKeySimilarity(sim)
+            nativeSetChromaKeySmoothness(getEffectiveChromaKeySmoothness())
+            nativeSetChromaKeyMinSaturation(getEffectiveChromaKeyMinSaturation())
+            nativeSetChromaKeyLumaWeight(getEffectiveChromaKeyLumaWeight())
+            nativeSetChromaKeyDespill(getEffectiveChromaKeyDespill())
+            android.util.Log.i(
+                "VRActivity",
+                "Auto-detected chroma color=#%06X sim=%.2f conf=%.2f for '%s'".format(
+                    color,
+                    sim,
+                    detected.confidence,
+                    activeVideoProfileTitle,
+                ),
+            )
+            val key = activeVideoProfileKey ?: return@detectCurrentVideoChromaKey
+            videoProfileStore.updatePassthroughMaskMode(
+                videoKey = key,
+                title = activeVideoProfileTitle,
+                passthroughMaskMode = PassthroughMaskMode.CHROMA_KEY.id,
+                chromaKeyColor = color,
+                chromaKeySimilarity = sim,
+            )
         }
     }
 
     private fun shouldShowPassthroughMaskToggle(
         effectiveMode: Int,
         title: String,
-    ): Boolean =
-        effectiveMode == PassthroughMaskMode.PACKED_ALPHA.id ||
-            effectiveMode == PassthroughMaskMode.CHROMA_KEY.id ||
-            PackedAlphaDetector.isPackedAlpha(title) ||
-            title.contains("passthrough", ignoreCase = true) ||
-            FeatureFlags.isEnabled(this, FeatureFlags.Flag.PASSTHROUGH)
+    ): Boolean = true
 
     private fun syncPassthroughMaskToggleUi(
         effectiveMode: Int = nativeGetChromaKeyMode(),
         title: String = activeVideoProfileTitle,
     ) {
+        val displayedMode = if (isEffectivePassthroughEnabled()) effectiveMode else PassthroughMaskMode.OFF.id
         controlsPresentation?.syncPassthroughMaskMode(
-            mode = effectiveMode,
-            visible = shouldShowPassthroughMaskToggle(effectiveMode, title),
+            mode = displayedMode,
+            visible = shouldShowPassthroughMaskToggle(displayedMode, title),
         )
     }
 
     fun onVideoPassthroughMaskModeChanged(mode: Int) {
         val clamped = mode.coerceIn(0, 2)
         activeVideoPassthroughMaskMode = clamped
+        if (clamped != PassthroughMaskMode.OFF.id && !isEffectivePassthroughEnabled()) {
+            activeVideoPassthroughEnabled = true
+            activeVideoEffectivePassthrough = true
+            nativeSetPassthroughEnabled(true)
+            runOnUiThread {
+                controlsPresentation?.updatePassthroughState(true)
+            }
+        }
         applyPassthroughMaskModeNative(clamped)
         syncPassthroughMaskToggleUi(clamped)
+        persistActiveVideoChromaProfile()
+    }
+
+    fun getEffectiveChromaKeyColor(): Int = activeVideoChromaKeyColor ?: FeatureFlags.getChromaKeyColor(this)
+
+    fun getEffectiveChromaKeySimilarity(): Float = activeVideoChromaKeySimilarity ?: FeatureFlags.getChromaKeySimilarity(this)
+
+    fun getEffectiveChromaKeySmoothness(): Float = activeVideoChromaKeySmoothness ?: FeatureFlags.getChromaKeySmoothness(this)
+
+    fun getEffectiveChromaKeyMinSaturation(): Float =
+        activeVideoChromaKeyMinSaturation ?: FeatureFlags.getChromaKeyMinSaturation(this)
+
+    fun getEffectiveChromaKeyLumaWeight(): Float = activeVideoChromaKeyLumaWeight ?: FeatureFlags.getChromaKeyLumaWeight(this)
+
+    fun getEffectiveChromaKeyDespill(): Float = activeVideoChromaKeyDespill ?: FeatureFlags.getChromaKeyDespill(this)
+
+    fun onVideoChromaColorChanged(color: Int) {
+        val masked = color and 0x00FFFFFF
+        activeVideoChromaKeyColor = masked
+        FeatureFlags.setChromaKeyColor(this, masked)
+        if (nativeGetChromaKeyMode() == PassthroughMaskMode.CHROMA_KEY.id) {
+            nativeSetChromaKeyColor(masked)
+        }
+        persistActiveVideoChromaProfile()
+    }
+
+    fun onVideoChromaSimilarityChanged(similarity: Float) {
+        val clamped = similarity.coerceIn(0.01f, 1.0f)
+        activeVideoChromaKeySimilarity = clamped
+        FeatureFlags.setChromaKeySimilarity(this, clamped)
+        if (nativeGetChromaKeyMode() == PassthroughMaskMode.CHROMA_KEY.id) {
+            nativeSetChromaKeySimilarity(clamped)
+        }
+        persistActiveVideoChromaProfile()
+    }
+
+    fun onVideoChromaSmoothnessChanged(smoothness: Float) {
+        val clamped = smoothness.coerceIn(0.001f, 0.5f)
+        activeVideoChromaKeySmoothness = clamped
+        FeatureFlags.setChromaKeySmoothness(this, clamped)
+        if (nativeGetChromaKeyMode() == PassthroughMaskMode.CHROMA_KEY.id) {
+            nativeSetChromaKeySmoothness(clamped)
+        }
+        persistActiveVideoChromaProfile()
+    }
+
+    fun onVideoChromaMinSaturationChanged(minSat: Float) {
+        val clamped = minSat.coerceIn(0.0f, 1.0f)
+        activeVideoChromaKeyMinSaturation = clamped
+        FeatureFlags.setChromaKeyMinSaturation(this, clamped)
+        if (nativeGetChromaKeyMode() == PassthroughMaskMode.CHROMA_KEY.id) {
+            nativeSetChromaKeyMinSaturation(clamped)
+        }
+        persistActiveVideoChromaProfile()
+    }
+
+    fun onVideoChromaLumaWeightChanged(lumaWeight: Float) {
+        val clamped = lumaWeight.coerceIn(0.0f, 1.0f)
+        activeVideoChromaKeyLumaWeight = clamped
+        FeatureFlags.setChromaKeyLumaWeight(this, clamped)
+        if (nativeGetChromaKeyMode() == PassthroughMaskMode.CHROMA_KEY.id) {
+            nativeSetChromaKeyLumaWeight(clamped)
+        }
+        persistActiveVideoChromaProfile()
+    }
+
+    fun onVideoChromaDespillChanged(despill: Float) {
+        val clamped = despill.coerceIn(0.0f, 1.0f)
+        activeVideoChromaKeyDespill = clamped
+        FeatureFlags.setChromaKeyDespill(this, clamped)
+        if (nativeGetChromaKeyMode() == PassthroughMaskMode.CHROMA_KEY.id) {
+            nativeSetChromaKeyDespill(clamped)
+        }
+        persistActiveVideoChromaProfile()
+    }
+
+    private fun persistActiveVideoChromaProfile() {
         val key = activeVideoProfileKey ?: return
-        videoProfileStore.updatePassthroughMaskMode(key, activeVideoProfileTitle, clamped)
+        videoProfileStore.updatePassthroughMaskMode(
+            videoKey = key,
+            title = activeVideoProfileTitle,
+            passthroughMaskMode = activeVideoPassthroughMaskMode,
+            passthroughEnabled = activeVideoPassthroughEnabled,
+            chromaKeyColor = activeVideoChromaKeyColor,
+            chromaKeySimilarity = activeVideoChromaKeySimilarity,
+            chromaKeySmoothness = activeVideoChromaKeySmoothness,
+            chromaKeyMinSaturation = activeVideoChromaKeyMinSaturation,
+            chromaKeyLumaWeight = activeVideoChromaKeyLumaWeight,
+            chromaKeyDespill = activeVideoChromaKeyDespill,
+        )
     }
 
     fun toggleChromaPackedAlphaMode(): Int {
-        val currentMode = nativeGetChromaKeyMode()
+        val ptOn = isEffectivePassthroughEnabled()
+        val currentMode = if (ptOn) nativeGetChromaKeyMode() else PassthroughMaskMode.OFF.id
         val nextMode =
-            if (currentMode == PassthroughMaskMode.PACKED_ALPHA.id) {
-                PassthroughMaskMode.CHROMA_KEY.id
-            } else {
-                PassthroughMaskMode.PACKED_ALPHA.id
+            when (currentMode) {
+                PassthroughMaskMode.OFF.id -> PassthroughMaskMode.PACKED_ALPHA.id
+                PassthroughMaskMode.PACKED_ALPHA.id -> PassthroughMaskMode.CHROMA_KEY.id
+                else -> PassthroughMaskMode.OFF.id
             }
+        if (nextMode == PassthroughMaskMode.OFF.id) {
+            activeVideoPassthroughEnabled = false
+            activeVideoEffectivePassthrough = false
+            nativeSetPassthroughEnabled(false)
+            runOnUiThread {
+                controlsPresentation?.updatePassthroughState(false)
+            }
+        }
         onVideoPassthroughMaskModeChanged(nextMode)
+        if (nextMode == PassthroughMaskMode.CHROMA_KEY.id && activeVideoChromaKeyColor == null) {
+            autoDetectAndApplyChromaForCurrentVideo(activeVideoProfileKey)
+        }
         return nextMode
     }
 
@@ -1977,8 +2138,23 @@ class VRActivity : NativeActivity() {
     var activeVideoTintStrength: Float = 0.0f
         private set
     private var activeVideoHasCustomColor: Boolean = false
+    private var activeVideoPassthroughEnabled: Boolean? = null
+    private var activeVideoEffectivePassthrough: Boolean = false
     var activeVideoPassthroughMaskMode: Int? = null
         private set
+
+    fun isEffectivePassthroughEnabled(): Boolean =
+        if (activeVideoProfileKey != null) {
+            activeVideoEffectivePassthrough
+        } else {
+            FeatureFlags.isEnabled(this, FeatureFlags.Flag.PASSTHROUGH)
+        }
+    private var activeVideoChromaKeyColor: Int? = null
+    private var activeVideoChromaKeySimilarity: Float? = null
+    private var activeVideoChromaKeySmoothness: Float? = null
+    private var activeVideoChromaKeyMinSaturation: Float? = null
+    private var activeVideoChromaKeyLumaWeight: Float? = null
+    private var activeVideoChromaKeyDespill: Float? = null
     private var lastProfileSaveAtMs: Long = 0L
 
     fun previewOriginalColors(showOriginal: Boolean) {
@@ -2158,7 +2334,14 @@ class VRActivity : NativeActivity() {
                 colorTintHue = activeVideoTintHue,
                 colorTintStrength = activeVideoTintStrength,
                 hasCustomColor = activeVideoHasCustomColor,
+                passthroughEnabled = activeVideoPassthroughEnabled,
                 passthroughMaskMode = activeVideoPassthroughMaskMode,
+                chromaKeyColor = activeVideoChromaKeyColor,
+                chromaKeySimilarity = activeVideoChromaKeySimilarity,
+                chromaKeySmoothness = activeVideoChromaKeySmoothness,
+                chromaKeyMinSaturation = activeVideoChromaKeyMinSaturation,
+                chromaKeyLumaWeight = activeVideoChromaKeyLumaWeight,
+                chromaKeyDespill = activeVideoChromaKeyDespill,
                 updatedAtMs = now,
             )
         }
@@ -2183,7 +2366,14 @@ class VRActivity : NativeActivity() {
             colorTintHue = activeVideoTintHue,
             colorTintStrength = activeVideoTintStrength,
             hasCustomColor = activeVideoHasCustomColor,
+            passthroughEnabled = activeVideoPassthroughEnabled,
             passthroughMaskMode = activeVideoPassthroughMaskMode,
+            chromaKeyColor = activeVideoChromaKeyColor,
+            chromaKeySimilarity = activeVideoChromaKeySimilarity,
+            chromaKeySmoothness = activeVideoChromaKeySmoothness,
+            chromaKeyMinSaturation = activeVideoChromaKeyMinSaturation,
+            chromaKeyLumaWeight = activeVideoChromaKeyLumaWeight,
+            chromaKeyDespill = activeVideoChromaKeyDespill,
             updatedAtMs = now,
         )
     }
@@ -2231,7 +2421,14 @@ class VRActivity : NativeActivity() {
             activeVideoTintHue = 0.0f
             activeVideoTintStrength = 0.0f
         }
+        activeVideoPassthroughEnabled = existingProfile?.passthroughEnabled
         activeVideoPassthroughMaskMode = existingProfile?.passthroughMaskMode
+        activeVideoChromaKeyColor = existingProfile?.chromaKeyColor
+        activeVideoChromaKeySimilarity = existingProfile?.chromaKeySimilarity
+        activeVideoChromaKeySmoothness = existingProfile?.chromaKeySmoothness
+        activeVideoChromaKeyMinSaturation = existingProfile?.chromaKeyMinSaturation
+        activeVideoChromaKeyLumaWeight = existingProfile?.chromaKeyLumaWeight
+        activeVideoChromaKeyDespill = existingProfile?.chromaKeyDespill
         lastMediaProgressCurrent = resolvedResumeMs / 1000f
         lastMediaProgressTotal = 0f
         lastProfileSaveAtMs = System.currentTimeMillis()
@@ -3046,7 +3243,16 @@ class VRActivity : NativeActivity() {
             activeVideoTintHue = 0.0f
             activeVideoTintStrength = 0.0f
             activeVideoHasCustomColor = false
+            activeVideoPassthroughEnabled = null
+            activeVideoEffectivePassthrough = false
             activeVideoPassthroughMaskMode = null
+            nativeSetPassthroughEnabled(FeatureFlags.isEnabled(this, FeatureFlags.Flag.PASSTHROUGH))
+            activeVideoChromaKeyColor = null
+            activeVideoChromaKeySimilarity = null
+            activeVideoChromaKeySmoothness = null
+            activeVideoChromaKeyMinSaturation = null
+            activeVideoChromaKeyLumaWeight = null
+            activeVideoChromaKeyDespill = null
             nativeSetColorAdjustments(0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f)
             controlsPresentation?.syncColorAdjustments(0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f)
             historyTracker.stopTracking()
@@ -3284,18 +3490,30 @@ class VRActivity : NativeActivity() {
 
         CoroutineScope(Dispatchers.IO).launch {
             var result: com.tucavr.chroma.ChromaDetectionResult? = null
+            var tempProxyUrl: String? = null
             val retriever = android.media.MediaMetadataRetriever()
             try {
                 when (source) {
                     is PlaybackSource.LocalFile -> retriever.setDataSource(source.path)
                     is PlaybackSource.Http -> retriever.setDataSource(source.url, emptyMap())
                     is PlaybackSource.Dlna -> retriever.setDataSource(source.url, emptyMap())
-                    else -> {
-                        // Protocolos customizados de rede sem endpoint MediaMetadataRetriever nativo
+                    is PlaybackSource.Smb,
+                    is PlaybackSource.Ftp,
+                    is PlaybackSource.Sftp,
+                    is PlaybackSource.Nfs,
+                    is PlaybackSource.Webdav,
+                    -> {
+                        val internalUri = source.toDownloadInternalUri(this@VRActivity)
+                        val proxyUrl = nativeGridProxyRegister(internalUri.toByteArray(Charsets.UTF_8))
+                        if (proxyUrl != null) {
+                            tempProxyUrl = proxyUrl
+                            retriever.setDataSource(proxyUrl, emptyMap())
+                        }
                     }
                 }
+                val sampleTimeUs = if (timeUs > 1_000_000L) timeUs else 5_000_000L
                 val bitmap =
-                    retriever.getScaledFrameAtTime(timeUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST, 320, 180)
+                    retriever.getScaledFrameAtTime(sampleTimeUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 180)
                         ?: retriever.getScaledFrameAtTime(timeUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 180)
                         ?: retriever.frameAtTime
 
@@ -3308,6 +3526,9 @@ class VRActivity : NativeActivity() {
                 try {
                     retriever.release()
                 } catch (_: Exception) {
+                }
+                tempProxyUrl?.let { url ->
+                    runCatching { nativeGridProxyUnregister(url) }
                 }
             }
             withContext(Dispatchers.Main) {
@@ -3332,7 +3553,13 @@ class VRActivity : NativeActivity() {
         enabled: Boolean,
         updatePrefs: Boolean = true,
     ) {
-        if (updatePrefs) {
+        if (activeVideoProfileKey != null) {
+            // While a video is playing, Passthrough is a per-video profile setting and must not
+            // leak to other videos via the global FeatureFlags preference.
+            activeVideoPassthroughEnabled = enabled
+            activeVideoEffectivePassthrough = enabled
+            persistActiveVideoChromaProfile()
+        } else if (updatePrefs) {
             FeatureFlags.setEnabled(this, FeatureFlags.Flag.PASSTHROUGH, enabled)
         }
         nativeSetPassthroughEnabled(enabled)
@@ -4122,6 +4349,14 @@ class VRActivity : NativeActivity() {
     external fun nativeSetChromaKeySmoothness(smoothness: Float)
 
     external fun nativeGetChromaKeySmoothness(): Float
+
+    external fun nativeSetChromaKeyMinSaturation(minSaturation: Float)
+
+    external fun nativeSetChromaKeyLumaWeight(lumaWeight: Float)
+
+    external fun nativeSetChromaKeyDespill(despill: Float)
+
+    external fun nativeSetPackedAlphaFalloff(falloff: Float)
 
     external fun nativeResetScreenPosition()
 

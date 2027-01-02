@@ -387,6 +387,28 @@ std::atomic<bool> g_resetScreenPositionRequested{false};
 std::atomic<bool> g_bedModeEnabled{false};
 std::atomic<int32_t> g_dominantHandMode{0};
 std::atomic<float> g_seekStepSeconds{10.0f};
+std::atomic<float> g_chromaMinSaturation{0.15f};
+std::atomic<float> g_chromaLumaWeight{0.15f};
+std::atomic<float> g_chromaDespill{0.75f};
+std::atomic<float> g_packedAlphaFalloff{0.30f};
+
+static int PackChromaKeyFlags(int mode) {
+    if (mode == 2) {
+        const int falloffByte = std::clamp(
+            static_cast<int>(std::lround(g_packedAlphaFalloff.load(std::memory_order_relaxed) * 255.0f)), 0, 255);
+        return 2 | (falloffByte << 8);
+    }
+    if (mode != 1) {
+        return mode & 0xFF;
+    }
+    const int satByte = std::clamp(
+        static_cast<int>(std::lround(g_chromaMinSaturation.load(std::memory_order_relaxed) * 255.0f)), 0, 255);
+    const int lumaByte = std::clamp(
+        static_cast<int>(std::lround(g_chromaLumaWeight.load(std::memory_order_relaxed) * 255.0f)), 0, 255);
+    const int despillBits = std::clamp(
+        static_cast<int>(std::lround(g_chromaDespill.load(std::memory_order_relaxed) * 127.0f)), 0, 127);
+    return 1 | (satByte << 8) | (lumaByte << 16) | (despillBits << 24);
+}
 std::atomic<bool> g_recenterRequested{false};
 std::atomic<float> g_screenCurvature{0.0f};
 std::atomic<bool> g_screenCurvatureDirty{false};
@@ -3411,7 +3433,13 @@ void CreateGraphicsPipeline(AppState& state) {
     VkPipelineColorBlendAttachmentState blendAttachment{};
     blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                                       VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    blendAttachment.blendEnable = VK_FALSE;
+    blendAttachment.blendEnable = VK_TRUE;
+    blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+    blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+    blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
 
     VkPipelineColorBlendStateCreateInfo colorBlend{
         VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
@@ -3899,7 +3927,13 @@ void CreateYcbcrAndVideoPipeline(AppState& state, const vrplayer::YcbcrFormatKey
     VkPipelineColorBlendAttachmentState blendAttachment{};
     blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                                       VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    blendAttachment.blendEnable = VK_FALSE;
+    blendAttachment.blendEnable = VK_TRUE;
+    blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+    blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+    blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
 
     VkPipelineColorBlendStateCreateInfo colorBlend{
         VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
@@ -5888,7 +5922,14 @@ void CreateStereoPipeline(AppState& state) {
     ms.rasterizationSamples = state.msaaSamples;
 
     VkPipelineColorBlendAttachmentState blendAtt{};
-    blendAtt.colorWriteMask = 0xF;
+    blendAtt.colorWriteMask      = 0xF;
+    blendAtt.blendEnable         = VK_TRUE;
+    blendAtt.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+    blendAtt.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blendAtt.colorBlendOp        = VK_BLEND_OP_ADD;
+    blendAtt.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    blendAtt.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blendAtt.alphaBlendOp        = VK_BLEND_OP_ADD;
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     blend.attachmentCount = 1; blend.pAttachments = &blendAtt;
 
@@ -6308,7 +6349,14 @@ void CreateBeamResources(AppState& state) {
     ms.rasterizationSamples = state.msaaSamples;
 
     VkPipelineColorBlendAttachmentState blendAtt{};
-    blendAtt.colorWriteMask = 0xF;
+    blendAtt.colorWriteMask      = 0xF;
+    blendAtt.blendEnable         = VK_TRUE;
+    blendAtt.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+    blendAtt.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blendAtt.colorBlendOp        = VK_BLEND_OP_ADD;
+    blendAtt.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    blendAtt.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blendAtt.alphaBlendOp        = VK_BLEND_OP_ADD;
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     blend.attachmentCount = 1; blend.pAttachments = &blendAtt;
 
@@ -6905,7 +6953,9 @@ static void DrawUiQuads(AppState& state, VkCommandBuffer cmd, const Mat4& proj, 
 // (alpha 0) pra o compositor revelar o mundo real atrás; sem passthrough,
 // alpha 1 (opaco), comportamento histórico.
 static inline float PassthroughEnvAlpha(const AppState& state) {
-    return state.passthroughActive ? 0.0f : 1.0f;
+    if (!state.passthroughActive) return 1.0f;
+    const float opacity = std::clamp(get_passthrough_opacity(), 0.0f, 1.0f);
+    return 1.0f - opacity;
 }
 
 // Helper: uploads static geometry (environment mesh, particles) into DEVICE_LOCAL GPU memory via a temporary staging buffer.
@@ -9741,7 +9791,7 @@ void RecordVideoFlat(
     // Chroma Key e Packed Alpha SÓ devem ser executados se o Passthrough estiver realmente ATIVO.
     // Sem passthrough (ambientes Cinema, Espaço, Skybox, Void), o fundo deve permanecer 100% opaco.
     // Vídeos Flat 2D só suportam Chroma Key (modo 1); Packed Alpha (modo 2) é exclusivo de SBS estéreo.
-    pc.chromaKeyEnabled = (state.passthroughActive && rawChromaMode == 1) ? 1 : 0;
+    pc.chromaKeyEnabled = (state.passthroughActive && rawChromaMode == 1) ? PackChromaKeyFlags(1) : 0;
     pc.chromaColorRgb = get_chroma_key_color();
     pc.chromaSimilarity = get_chroma_key_similarity();
     pc.chromaSmoothness = get_chroma_key_smoothness();
@@ -9935,7 +9985,7 @@ void RecordStereoFrame(
         // executar o desempacotador neles geraria artefatos severos (cruz preta e distorção).
         spc.chromaKeyEnabled = 0;
     } else {
-        spc.chromaKeyEnabled = rawChromaMode;
+        spc.chromaKeyEnabled = PackChromaKeyFlags(rawChromaMode);
     }
     spc.chromaColorRgb = get_chroma_key_color();
     spc.chromaSimilarity = get_chroma_key_similarity();
@@ -10051,7 +10101,7 @@ void RecordPhotoFrame(
     } else if (rawChromaMode == 2 && !allowPackedAlpha) {
         spc.chromaKeyEnabled = 0;
     } else {
-        spc.chromaKeyEnabled = rawChromaMode;
+        spc.chromaKeyEnabled = PackChromaKeyFlags(rawChromaMode);
     }
     spc.chromaColorRgb = get_chroma_key_color();
     spc.chromaSimilarity = get_chroma_key_similarity();

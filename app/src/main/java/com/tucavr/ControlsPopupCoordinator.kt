@@ -8,6 +8,7 @@ enum class ControlsMenuType {
     SCREEN,
     ENVIRONMENT,
     COLOR,
+    PASSTHROUGH,
     GRID,
     SUBTITLES,
     AUDIO,

@@ -28,6 +28,83 @@ vec3 RgbToYcbcr(vec3 rgb) {
     return vec3(y, cb, cr);
 }
 
+// RGB to HSV conversion (h, s, v in [0, 1]) for illumination-invariant chroma keying
+vec3 RgbToHsv(vec3 c) {
+    vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+    vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+    vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+    float d = q.x - min(q.w, q.y);
+    float e = 1.0e-5;
+    return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
+}
+
+// Computes HSV-based chroma key alpha (SkyboxVR / DeoVR style) and applies configurable despill.
+// Using HSV hue distance makes shadows and highlights on blue/green screens share the exact same
+// hue, eliminating blotchy alpha artifacts when lighting across the backdrop is uneven.
+// packedChromaFlags layout:
+//   bits  0..7 : mode (1 = ChromaKey)
+//   bits  8..15: minSaturation (0..255 -> 0.0..1.0)
+//   bits 16..23: lumaWeight    (0..255 -> 0.0..1.0)
+//   bits 24..30: despill       (0..127 -> 0.0..1.0)
+float ComputeChromaKey(inout vec3 color, int packedChromaFlags, uint keyColorRgb, float similarity, float falloff) {
+    vec3 keyColor = vec3(
+        float((keyColorRgb >> 16) & 0xFFu) / 255.0,
+        float((keyColorRgb >> 8) & 0xFFu) / 255.0,
+        float(keyColorRgb & 0xFFu) / 255.0
+    );
+
+    float minSat = float((packedChromaFlags >> 8) & 0xFF) / 255.0;
+    float userLumaWeight = float((packedChromaFlags >> 16) & 0xFF) / 255.0;
+    float despillStrength = float((packedChromaFlags >> 24) & 0x7F) / 127.0;
+    float safeFalloff = max(falloff, 0.005);
+
+    vec3 hsv = RgbToHsv(color);
+    vec3 keyHsv = RgbToHsv(keyColor);
+
+    // 1. HSV distance (for chromatic blue/green/red screens): circular hue diff in [0, 1] + weighted brightness diff
+    float rawHueDiff = abs(hsv.x - keyHsv.x);
+    float hueDiff = min(rawHueDiff, 1.0 - rawHueDiff) * 2.0;
+    float valDiff = abs(hsv.z - keyHsv.z) * userLumaWeight;
+    float hsvDist = sqrt(hueDiff * hueDiff + valDiff * valDiff);
+
+    // 2. YCbCr fallback (for neutral gray/black/white key colors where hue is undefined)
+    vec3 ycbcr = RgbToYcbcr(color);
+    vec3 keyYcbcr = RgbToYcbcr(keyColor);
+    float ycbcrDist = length(ycbcr - keyYcbcr);
+
+    float chromaKeyWeight = smoothstep(0.08, 0.20, keyHsv.y);
+    float diff = mix(ycbcrDist, hsvDist, chromaKeyWeight);
+
+    // Smooth Falloff transition (SkyboxVR-style smoothstep over [similarity, similarity + falloff])
+    float chromaAlpha = smoothstep(similarity, similarity + safeFalloff, diff);
+
+    // Minimum HSV saturation gate (for chromatic key colors): protects shadows, hair, dark/neutral
+    // clothing, and skin shadows from being keyed out as blotches.
+    if (minSat > 0.004 && chromaKeyWeight > 0.01) {
+        float satFeather = max(0.05, safeFalloff * 0.6);
+        float satAllowKey = smoothstep(minSat - satFeather, minSat + satFeather, hsv.y);
+        float gatedAlpha = mix(1.0, chromaAlpha, satAllowKey);
+        chromaAlpha = mix(chromaAlpha, gatedAlpha, chromaKeyWeight);
+    }
+
+    // Configurable despill to remove green/blue/red color bounce on foreground edges
+    if (despillStrength > 0.004) {
+        float edgeWeight = (1.0 - chromaAlpha) + (1.0 - smoothstep(similarity, similarity + safeFalloff * 2.5, diff)) * 0.5;
+        float spillFactor = clamp(edgeWeight, 0.0, 1.0) * despillStrength;
+        if (keyColor.g > keyColor.r && keyColor.g > keyColor.b) {
+            float spill = max(0.0, color.g - max(color.r, color.b));
+            color.g -= spill * spillFactor;
+        } else if (keyColor.b > keyColor.r && keyColor.b > keyColor.g) {
+            float spill = max(0.0, color.b - max(color.r, color.g));
+            color.b -= spill * spillFactor;
+        } else if (keyColor.r > keyColor.g && keyColor.r > keyColor.b) {
+            float spill = max(0.0, color.r - max(color.g, color.b));
+            color.r -= spill * spillFactor;
+        }
+    }
+    return chromaAlpha;
+}
+
 // ST 2084 (PQ EOTF): converts PQ signal [0.0, 1.0] to relative linear luminance [0.0, 1.0],
 // where 1.0 corresponds to the theoretical peak of 10,000 nits.
 vec3 PqEotf(vec3 pq) {

@@ -118,8 +118,8 @@ object ChromaColorDetector {
         val variance = if (count > 1) sumSqDist / (count - 1) else 0.0
         val stdDev = sqrt(variance).toFloat()
 
-        // Tolerância sugerida cobre a variabilidade das sombras do estúdio (~3 desvios padrão), limitada entre 0.20 e 0.45
-        val suggestedSim = (0.22f + stdDev * 2.2f).coerceIn(0.20f, 0.45f)
+        // Suggested HSV hue range (~0.12..0.30) covers uneven studio shadows without eating foreground skin
+        val suggestedSim = (0.14f + stdDev * 1.4f).coerceIn(0.12f, 0.30f)
         val confidence = (dominantCluster.size.toFloat() / validSamples.size.toFloat()).coerceIn(0f, 1f)
 
         return ChromaDetectionResult(

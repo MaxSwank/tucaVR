@@ -25,7 +25,14 @@ data class VideoProfile(
     val colorTintHue: Float = 0.0f,
     val colorTintStrength: Float = 0.0f,
     val hasCustomColor: Boolean = false,
+    val passthroughEnabled: Boolean? = null,
     val passthroughMaskMode: Int? = null,
+    val chromaKeyColor: Int? = null,
+    val chromaKeySimilarity: Float? = null,
+    val chromaKeySmoothness: Float? = null,
+    val chromaKeyMinSaturation: Float? = null,
+    val chromaKeyLumaWeight: Float? = null,
+    val chromaKeyDespill: Float? = null,
     val updatedAtMs: Long,
 )
 
@@ -254,9 +261,51 @@ class VideoProfileStore(
                 } else {
                     inferredCustomColor
                 }
+            val rawPassthroughEnabled =
+                if (json.has("passthroughEnabled") && !json.isNull("passthroughEnabled")) {
+                    json.optBoolean("passthroughEnabled")
+                } else {
+                    null
+                }
             val rawMaskMode =
                 if (json.has("passthroughMaskMode") && !json.isNull("passthroughMaskMode")) {
                     json.optInt("passthroughMaskMode", -1).takeIf { it in 0..2 }
+                } else {
+                    null
+                }
+            val rawChromaColor =
+                if (json.has("chromaKeyColor") && !json.isNull("chromaKeyColor")) {
+                    json.optInt("chromaKeyColor", -1).takeIf { it >= 0 }?.and(0x00FFFFFF)
+                } else {
+                    null
+                }
+            val rawChromaSim =
+                if (json.has("chromaKeySimilarity") && !json.isNull("chromaKeySimilarity")) {
+                    json.optDouble("chromaKeySimilarity", -1.0).toFloat().takeIf { it.isFinite() && it in 0.01f..1.0f }
+                } else {
+                    null
+                }
+            val rawChromaSmooth =
+                if (json.has("chromaKeySmoothness") && !json.isNull("chromaKeySmoothness")) {
+                    json.optDouble("chromaKeySmoothness", -1.0).toFloat().takeIf { it.isFinite() && it in 0.001f..0.5f }
+                } else {
+                    null
+                }
+            val rawChromaMinSat =
+                if (json.has("chromaKeyMinSaturation") && !json.isNull("chromaKeyMinSaturation")) {
+                    json.optDouble("chromaKeyMinSaturation", -1.0).toFloat().takeIf { it.isFinite() && it in 0.0f..1.0f }
+                } else {
+                    null
+                }
+            val rawChromaLuma =
+                if (json.has("chromaKeyLumaWeight") && !json.isNull("chromaKeyLumaWeight")) {
+                    json.optDouble("chromaKeyLumaWeight", -1.0).toFloat().takeIf { it.isFinite() && it in 0.0f..1.0f }
+                } else {
+                    null
+                }
+            val rawChromaDespill =
+                if (json.has("chromaKeyDespill") && !json.isNull("chromaKeyDespill")) {
+                    json.optDouble("chromaKeyDespill", -1.0).toFloat().takeIf { it.isFinite() && it in 0.0f..1.0f }
                 } else {
                     null
                 }
@@ -275,7 +324,14 @@ class VideoProfileStore(
                     colorTintHue = safeHue,
                     colorTintStrength = safeStrength,
                     hasCustomColor = hasCustomColor,
+                    passthroughEnabled = rawPassthroughEnabled,
                     passthroughMaskMode = rawMaskMode,
+                    chromaKeyColor = rawChromaColor,
+                    chromaKeySimilarity = rawChromaSim,
+                    chromaKeySmoothness = rawChromaSmooth,
+                    chromaKeyMinSaturation = rawChromaMinSat,
+                    chromaKeyLumaWeight = rawChromaLuma,
+                    chromaKeyDespill = rawChromaDespill,
                     updatedAtMs = json.optLong("updatedAtMs", 0L).coerceAtLeast(0L),
                 )
             cache[canonicalKey] = profile
@@ -300,7 +356,14 @@ class VideoProfileStore(
         colorTintHue: Float = load(videoKey)?.colorTintHue ?: 0.0f,
         colorTintStrength: Float = load(videoKey)?.colorTintStrength ?: 0.0f,
         hasCustomColor: Boolean = load(videoKey)?.hasCustomColor ?: false,
+        passthroughEnabled: Boolean? = load(videoKey)?.passthroughEnabled,
         passthroughMaskMode: Int? = load(videoKey)?.passthroughMaskMode,
+        chromaKeyColor: Int? = load(videoKey)?.chromaKeyColor,
+        chromaKeySimilarity: Float? = load(videoKey)?.chromaKeySimilarity,
+        chromaKeySmoothness: Float? = load(videoKey)?.chromaKeySmoothness,
+        chromaKeyMinSaturation: Float? = load(videoKey)?.chromaKeyMinSaturation,
+        chromaKeyLumaWeight: Float? = load(videoKey)?.chromaKeyLumaWeight,
+        chromaKeyDespill: Float? = load(videoKey)?.chromaKeyDespill,
         updatedAtMs: Long = System.currentTimeMillis(),
     ): VideoProfile {
         val canonicalKey = normalizeKey(videoKey)
@@ -315,6 +378,12 @@ class VideoProfileStore(
         val safeHue = if (colorTintHue.isFinite()) ((colorTintHue % 360f) + 360f) % 360f else 0.0f
         val safeStrength = if (colorTintStrength.isFinite()) colorTintStrength.coerceIn(0.0f, 1.0f) else 0.0f
         val safeMaskMode = passthroughMaskMode?.takeIf { it in 0..2 }
+        val safeChromaColor = chromaKeyColor?.and(0x00FFFFFF)
+        val safeChromaSim = chromaKeySimilarity?.takeIf { it.isFinite() }?.coerceIn(0.01f, 1.0f)
+        val safeChromaSmooth = chromaKeySmoothness?.takeIf { it.isFinite() }?.coerceIn(0.001f, 0.5f)
+        val safeChromaMinSat = chromaKeyMinSaturation?.takeIf { it.isFinite() }?.coerceIn(0.0f, 1.0f)
+        val safeChromaLuma = chromaKeyLumaWeight?.takeIf { it.isFinite() }?.coerceIn(0.0f, 1.0f)
+        val safeChromaDespill = chromaKeyDespill?.takeIf { it.isFinite() }?.coerceIn(0.0f, 1.0f)
         val profile =
             VideoProfile(
                 videoKey = canonicalKey,
@@ -330,7 +399,14 @@ class VideoProfileStore(
                 colorTintHue = safeHue,
                 colorTintStrength = safeStrength,
                 hasCustomColor = hasCustomColor,
+                passthroughEnabled = passthroughEnabled,
                 passthroughMaskMode = safeMaskMode,
+                chromaKeyColor = safeChromaColor,
+                chromaKeySimilarity = safeChromaSim,
+                chromaKeySmoothness = safeChromaSmooth,
+                chromaKeyMinSaturation = safeChromaMinSat,
+                chromaKeyLumaWeight = safeChromaLuma,
+                chromaKeyDespill = safeChromaDespill,
                 updatedAtMs = updatedAtMs,
             )
         cache[canonicalKey] = profile
@@ -414,6 +490,13 @@ class VideoProfileStore(
         videoKey: String,
         title: String,
         passthroughMaskMode: Int?,
+        passthroughEnabled: Boolean? = load(videoKey)?.passthroughEnabled,
+        chromaKeyColor: Int? = load(videoKey)?.chromaKeyColor,
+        chromaKeySimilarity: Float? = load(videoKey)?.chromaKeySimilarity,
+        chromaKeySmoothness: Float? = load(videoKey)?.chromaKeySmoothness,
+        chromaKeyMinSaturation: Float? = load(videoKey)?.chromaKeyMinSaturation,
+        chromaKeyLumaWeight: Float? = load(videoKey)?.chromaKeyLumaWeight,
+        chromaKeyDespill: Float? = load(videoKey)?.chromaKeyDespill,
     ): VideoProfile {
         val existing = load(videoKey)
         return save(
@@ -429,7 +512,15 @@ class VideoProfileStore(
             shadows = existing?.shadows ?: 0.0f,
             colorTintHue = existing?.colorTintHue ?: 0.0f,
             colorTintStrength = existing?.colorTintStrength ?: 0.0f,
+            hasCustomColor = existing?.hasCustomColor ?: false,
+            passthroughEnabled = passthroughEnabled,
             passthroughMaskMode = passthroughMaskMode,
+            chromaKeyColor = chromaKeyColor,
+            chromaKeySimilarity = chromaKeySimilarity,
+            chromaKeySmoothness = chromaKeySmoothness,
+            chromaKeyMinSaturation = chromaKeyMinSaturation,
+            chromaKeyLumaWeight = chromaKeyLumaWeight,
+            chromaKeyDespill = chromaKeyDespill,
         )
     }
 
@@ -467,10 +558,45 @@ class VideoProfileStore(
                     put("colorTintHue", profile.colorTintHue.toDouble())
                     put("colorTintStrength", profile.colorTintStrength.toDouble())
                     put("hasCustomColor", profile.hasCustomColor)
+                    if (profile.passthroughEnabled != null) {
+                        put("passthroughEnabled", profile.passthroughEnabled)
+                    } else {
+                        put("passthroughEnabled", JSONObject.NULL)
+                    }
                     if (profile.passthroughMaskMode != null) {
                         put("passthroughMaskMode", profile.passthroughMaskMode)
                     } else {
                         put("passthroughMaskMode", JSONObject.NULL)
+                    }
+                    if (profile.chromaKeyColor != null) {
+                        put("chromaKeyColor", profile.chromaKeyColor)
+                    } else {
+                        put("chromaKeyColor", JSONObject.NULL)
+                    }
+                    if (profile.chromaKeySimilarity != null) {
+                        put("chromaKeySimilarity", profile.chromaKeySimilarity.toDouble())
+                    } else {
+                        put("chromaKeySimilarity", JSONObject.NULL)
+                    }
+                    if (profile.chromaKeySmoothness != null) {
+                        put("chromaKeySmoothness", profile.chromaKeySmoothness.toDouble())
+                    } else {
+                        put("chromaKeySmoothness", JSONObject.NULL)
+                    }
+                    if (profile.chromaKeyMinSaturation != null) {
+                        put("chromaKeyMinSaturation", profile.chromaKeyMinSaturation.toDouble())
+                    } else {
+                        put("chromaKeyMinSaturation", JSONObject.NULL)
+                    }
+                    if (profile.chromaKeyLumaWeight != null) {
+                        put("chromaKeyLumaWeight", profile.chromaKeyLumaWeight.toDouble())
+                    } else {
+                        put("chromaKeyLumaWeight", JSONObject.NULL)
+                    }
+                    if (profile.chromaKeyDespill != null) {
+                        put("chromaKeyDespill", profile.chromaKeyDespill.toDouble())
+                    } else {
+                        put("chromaKeyDespill", JSONObject.NULL)
                     }
                     put("updatedAtMs", profile.updatedAtMs)
                 }

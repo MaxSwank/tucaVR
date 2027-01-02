@@ -158,8 +158,12 @@
     <string name="chroma_key_channel_b">B: %1$d</string>
     <string name="chroma_key_similarity_label">Color Tolerance</string>
     <string name="chroma_key_similarity_percent">%1$d%%</string>
-    <string name="chroma_key_smoothness_label">Edge Softness</string>
+    <string name="chroma_key_smoothness_label">Falloff (Edge Softness)</string>
     <string name="chroma_key_smoothness_percent">%1$d%%</string>
+    <string name="chroma_key_min_saturation_label">Min Saturation</string>
+    <string name="chroma_key_luma_weight_label">Brightness Protection</string>
+    <string name="chroma_key_despill_label">Color Spill Removal</string>
+    <string name="chroma_key_percent_value">%1$d%%</string>
 
     <!-- Virtual Environments (Phase 0.3 §1 & Phase 0.5 §3) -->
     <string name="environments_modal_title">Virtual Environments</string>

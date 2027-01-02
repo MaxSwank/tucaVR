@@ -800,6 +800,10 @@ extern std::atomic<bool> g_resetScreenPositionRequested;
 extern std::atomic<bool> g_bedModeEnabled;
 extern std::atomic<int32_t> g_dominantHandMode;
 extern std::atomic<float> g_seekStepSeconds;
+extern std::atomic<float> g_chromaMinSaturation;
+extern std::atomic<float> g_chromaLumaWeight;
+extern std::atomic<float> g_chromaDespill;
+extern std::atomic<float> g_packedAlphaFalloff;
 extern std::atomic<bool> g_recenterRequested;
 extern std::atomic<float> g_screenCurvature;
 extern std::atomic<bool> g_screenCurvatureDirty;
@@ -931,6 +935,26 @@ Java_com_tucavr_VRActivity_nativeSetChromaKeySmoothness(JNIEnv*, jobject, jfloat
 extern "C" JNIEXPORT jfloat JNICALL
 Java_com_tucavr_VRActivity_nativeGetChromaKeySmoothness(JNIEnv*, jobject) {
     return static_cast<jfloat>(get_chroma_key_smoothness());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_tucavr_VRActivity_nativeSetChromaKeyMinSaturation(JNIEnv*, jobject, jfloat minSat) {
+    g_chromaMinSaturation.store(std::clamp(static_cast<float>(minSat), 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_tucavr_VRActivity_nativeSetChromaKeyLumaWeight(JNIEnv*, jobject, jfloat lumaWeight) {
+    g_chromaLumaWeight.store(std::clamp(static_cast<float>(lumaWeight), 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_tucavr_VRActivity_nativeSetChromaKeyDespill(JNIEnv*, jobject, jfloat despill) {
+    g_chromaDespill.store(std::clamp(static_cast<float>(despill), 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_tucavr_VRActivity_nativeSetPackedAlphaFalloff(JNIEnv*, jobject, jfloat falloff) {
+    g_packedAlphaFalloff.store(std::clamp(static_cast<float>(falloff), 0.0f, 1.0f), std::memory_order_relaxed);
 }
 
 extern "C" JNIEXPORT void JNICALL

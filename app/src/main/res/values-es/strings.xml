@@ -149,8 +149,12 @@
     <string name="chroma_key_channel_b">B: %1$d</string>
     <string name="chroma_key_similarity_label">Tolerancia de Recorte</string>
     <string name="chroma_key_similarity_percent">%1$d%%</string>
-    <string name="chroma_key_smoothness_label">Suavidad de Borde</string>
+    <string name="chroma_key_smoothness_label">Caída (Suavidad de Borde)</string>
     <string name="chroma_key_smoothness_percent">%1$d%%</string>
+    <string name="chroma_key_min_saturation_label">Saturación Mínima</string>
+    <string name="chroma_key_luma_weight_label">Protección de Brillo</string>
+    <string name="chroma_key_despill_label">Supresión de Reflejo (Despill)</string>
+    <string name="chroma_key_percent_value">%1$d%%</string>
 
     <!-- Virtual Environments (Phase 0.3 §1 & Phase 0.5 §3) -->
     <string name="environments_modal_title">Entornos virtuales</string>

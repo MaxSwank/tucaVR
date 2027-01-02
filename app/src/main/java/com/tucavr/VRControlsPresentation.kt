@@ -81,6 +81,7 @@ class VRControlsPresentation(
     private lateinit var btnColorPalette: VoidIconButton
     private lateinit var btnGridMode: VoidIconButton
     private lateinit var btnMaskMode: TextView
+    private lateinit var btnPassthroughSettings: VoidIconButton
     private lateinit var btnSubtitles: VoidIconButton
     private lateinit var btnAudio: VoidIconButton
     private lateinit var btnSpeed: TextView
@@ -185,6 +186,7 @@ class VRControlsPresentation(
                 ControlsMenuType.SCREEN -> createScreenModal()
                 ControlsMenuType.ENVIRONMENT -> createEnvironmentModal()
                 ControlsMenuType.COLOR -> createColorModal()
+                ControlsMenuType.PASSTHROUGH -> createPassthroughModal()
                 ControlsMenuType.GRID -> createGridModal()
                 ControlsMenuType.SUBTITLES -> createSubtitlesModal()
                 ControlsMenuType.AUDIO -> createAudioModal()
@@ -217,6 +219,10 @@ class VRControlsPresentation(
         }
         if (::btnColorPalette.isInitialized) {
             btnColorPalette.style = if (activeType == ControlsMenuType.COLOR) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY
+        }
+        if (::btnPassthroughSettings.isInitialized) {
+            btnPassthroughSettings.style =
+                if (activeType == ControlsMenuType.PASSTHROUGH) VoidButtonStyle.ACTIVE else VoidButtonStyle.SECONDARY
         }
         if (::btnGridMode.isInitialized) {
             btnGridMode.style =
@@ -275,6 +281,9 @@ class VRControlsPresentation(
         activity.runOnUiThread {
             if (!::btnMaskMode.isInitialized) return@runOnUiThread
             btnMaskMode.visibility = if (visible) View.VISIBLE else View.GONE
+            if (::btnPassthroughSettings.isInitialized) {
+                btnPassthroughSettings.visibility = if (visible) View.VISIBLE else View.GONE
+            }
             val isChroma = mode == com.tucavr.chroma.PassthroughMaskMode.CHROMA_KEY.id
             val isAlpha = mode == com.tucavr.chroma.PassthroughMaskMode.PACKED_ALPHA.id
             btnMaskMode.text =
@@ -498,6 +507,93 @@ class VRControlsPresentation(
             onDeletePreset = { name -> activity.colorPresetStore.delete(name) },
             onShowKeyboard = { binding -> activity.showNativeKeyboardFor(binding) },
             onHideKeyboard = { activity.hideNativeKeyboard() },
+        )
+
+    private fun createPassthroughModal(): View =
+        com.tucavr.designsystem.PassthroughSettingsModal(
+            context = uiContext,
+            isPassthroughEnabled = activity.isEffectivePassthroughEnabled(),
+            currentOpacity = FeatureFlags.getPassthroughOpacity(uiContext),
+            isEdgeRenderingEnabled = FeatureFlags.getPassthroughEdgeRendering(uiContext),
+            currentMaskMode = activity.nativeGetChromaKeyMode(),
+            isDetectedPackedAlpha = activity.isCurrentVideoPackedAlpha(),
+            isChromaKeyEnabled = FeatureFlags.isEnabled(uiContext, FeatureFlags.Flag.CHROMA_KEY),
+            currentChromaColor = activity.getEffectiveChromaKeyColor(),
+            currentChromaSimilarity = activity.getEffectiveChromaKeySimilarity(),
+            currentChromaSmoothness = activity.getEffectiveChromaKeySmoothness(),
+            currentChromaMinSaturation = activity.getEffectiveChromaKeyMinSaturation(),
+            currentChromaLumaWeight = activity.getEffectiveChromaKeyLumaWeight(),
+            currentChromaDespill = activity.getEffectiveChromaKeyDespill(),
+            currentPackedAlphaOpacityMultiplier = FeatureFlags.getPackedAlphaOpacityMultiplier(uiContext),
+            currentPackedAlphaCutoff = FeatureFlags.getPackedAlphaCutoff(uiContext),
+            currentPackedAlphaChoke = FeatureFlags.getPackedAlphaChoke(uiContext),
+            currentPackedAlphaFalloff = FeatureFlags.getPackedAlphaFalloff(uiContext),
+            onTogglePassthrough = { enabled ->
+                activity.setPassthroughEnabled(enabled)
+            },
+            onOpacityChanged = { newOpacity ->
+                FeatureFlags.setPassthroughOpacity(uiContext, newOpacity)
+                activity.nativeSetPassthroughStyle(newOpacity, FeatureFlags.getPassthroughEdgeRendering(uiContext))
+            },
+            onEdgeRenderingChanged = { edgeEnabled ->
+                FeatureFlags.setPassthroughEdgeRendering(uiContext, edgeEnabled)
+                activity.nativeSetPassthroughStyle(FeatureFlags.getPassthroughOpacity(uiContext), edgeEnabled)
+            },
+            onMaskModeChanged = { mode ->
+                FeatureFlags.setPassthroughMaskMode(uiContext, mode)
+                activity.onVideoPassthroughMaskModeChanged(mode)
+            },
+            onToggleChromaKey = { enabled ->
+                FeatureFlags.setEnabled(uiContext, FeatureFlags.Flag.CHROMA_KEY, enabled)
+                activity.nativeSetChromaKeyEnabled(enabled)
+            },
+            onChromaColorChanged = { color ->
+                activity.onVideoChromaColorChanged(color)
+            },
+            onChromaSimilarityChanged = { sim ->
+                activity.onVideoChromaSimilarityChanged(sim)
+            },
+            onChromaSmoothnessChanged = { smooth ->
+                activity.onVideoChromaSmoothnessChanged(smooth)
+            },
+            onChromaMinSaturationChanged = { minSat ->
+                activity.onVideoChromaMinSaturationChanged(minSat)
+            },
+            onChromaLumaWeightChanged = { lumaWeight ->
+                activity.onVideoChromaLumaWeightChanged(lumaWeight)
+            },
+            onChromaDespillChanged = { despill ->
+                activity.onVideoChromaDespillChanged(despill)
+            },
+            onPackedAlphaOpacityChanged = { mult ->
+                FeatureFlags.setPackedAlphaOpacityMultiplier(uiContext, mult)
+                if (activity.nativeGetChromaKeyMode() == 2) {
+                    activity.nativeSetChromaKeySimilarity(mult)
+                }
+            },
+            onPackedAlphaCutoffChanged = { cutoff ->
+                FeatureFlags.setPackedAlphaCutoff(uiContext, cutoff)
+                if (activity.nativeGetChromaKeyMode() == 2) {
+                    activity.nativeSetChromaKeySmoothness(cutoff)
+                }
+            },
+            onPackedAlphaChokeChanged = { choke ->
+                FeatureFlags.setPackedAlphaChoke(uiContext, choke)
+                if (activity.nativeGetChromaKeyMode() == 2) {
+                    activity.nativeSetChromaKeyColor(choke)
+                }
+            },
+            onPackedAlphaFalloffChanged = { falloff ->
+                FeatureFlags.setPackedAlphaFalloff(uiContext, falloff)
+                activity.nativeSetPackedAlphaFalloff(falloff)
+            },
+            onAutoDetectChroma = { callback ->
+                activity.detectCurrentVideoChromaKey(callback)
+            },
+            onResetScreenPosition = {
+                activity.resetScreenPosition()
+            },
+            onDismiss = { dismissOpenPopup() },
         )
 
     private fun createGridModal(): View =
@@ -1170,7 +1266,7 @@ class VRControlsPresentation(
                 setPadding(padH, padV, padH, padV)
                 layoutParams =
                     FrameLayout.LayoutParams(
-                        VoidTheme.dpToPx(uiContext, 1280f),
+                        VoidTheme.dpToPx(uiContext, 1520f),
                         FrameLayout.LayoutParams.WRAP_CONTENT,
                         Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
                     ).apply {
@@ -1571,7 +1667,7 @@ class VRControlsPresentation(
                         cornerRadius = VoidTheme.dp(uiContext, 36f)
                         setStroke(VoidTheme.dpToPx(uiContext, 1.5f), VoidTheme.colorBorder)
                     }
-                visibility = View.GONE
+                visibility = View.VISIBLE
                 isClickable = true
                 isFocusable = true
                 setOnClickListener {
@@ -1579,6 +1675,28 @@ class VRControlsPresentation(
                 }
             }
         leftGroup.addView(btnMaskMode)
+
+        btnPassthroughSettings =
+            VoidIconButton(
+                uiContext,
+                R.drawable.icon_settings,
+                VoidButtonStyle.SECONDARY,
+                isCircular = true,
+                isTransparent = true,
+            ).apply {
+                minimumWidth = secondaryIconPx
+                minimumHeight = secondaryIconPx
+                layoutParams =
+                    LinearLayout.LayoutParams(secondaryIconPx, secondaryIconPx).apply {
+                        leftMargin = VoidTheme.dpToPx(uiContext, 8f)
+                    }
+                contentDescription = uiContext.getString(R.string.passthrough_modal_title)
+                visibility = View.VISIBLE
+                setOnClickListener {
+                    toggleMenu(ControlsMenuType.PASSTHROUGH)
+                }
+            }
+        leftGroup.addView(btnPassthroughSettings)
 
         btnQueue =
             VoidIconButton(

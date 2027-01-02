@@ -127,6 +127,15 @@ object FeatureFlags {
     /** Chave usada para persistir a suavidade de borda do Chroma Key (0.001f a 0.5f). Padrão: 0.10f. */
     private const val KEY_CHROMA_KEY_SMOOTHNESS = "chroma_key_smoothness"
 
+    /** Minimum HSV saturation required for a pixel to be keyed out (0.0f to 1.0f). Default: 0.15f. */
+    private const val KEY_CHROMA_KEY_MIN_SATURATION = "chroma_key_min_saturation"
+
+    /** Brightness (luma) weighting in chroma key distance (0.0f to 1.0f). Default: 0.15f. */
+    private const val KEY_CHROMA_KEY_LUMA_WEIGHT = "chroma_key_luma_weight"
+
+    /** Color spill removal strength on chroma key edges (0.0f to 1.0f). Default: 0.75f. */
+    private const val KEY_CHROMA_KEY_DESPILL = "chroma_key_despill"
+
     /** Chave usada para persistir o modo de máscara do Passthrough (0=Off, 1=ChromaKey, 2=PackedAlpha). */
     private const val KEY_PASSTHROUGH_MASK_MODE = "passthrough_mask_mode"
 
@@ -138,6 +147,9 @@ object FeatureFlags {
 
     /** Chave usada para persistir o desbaste de borda (Matte Choke) do Packed Alpha (0 a 100%). Padrão: 65%. */
     private const val KEY_PACKED_ALPHA_CHOKE = "packed_alpha_choke"
+
+    /** Edge falloff softness for Packed Alpha (0.0f to 1.0f). Default: 0.30f. */
+    private const val KEY_PACKED_ALPHA_FALLOFF = "packed_alpha_falloff"
 
     fun isEnabled(
         context: Context,
@@ -272,6 +284,57 @@ object FeatureFlags {
             .apply()
     }
 
+    /** Reads the minimum HSV saturation threshold for Chroma Key (0.0f to 1.0f). Default: 0.15f. */
+    fun getChromaKeyMinSaturation(context: Context): Float =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getFloat(KEY_CHROMA_KEY_MIN_SATURATION, 0.15f)
+            .coerceIn(0.0f, 1.0f)
+
+    /** Persists the minimum HSV saturation threshold for Chroma Key. */
+    fun setChromaKeyMinSaturation(
+        context: Context,
+        minSaturation: Float,
+    ) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putFloat(KEY_CHROMA_KEY_MIN_SATURATION, minSaturation.coerceIn(0.0f, 1.0f))
+            .apply()
+    }
+
+    /** Reads the brightness protection (luma weight) for Chroma Key (0.0f to 1.0f). Default: 0.15f. */
+    fun getChromaKeyLumaWeight(context: Context): Float =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getFloat(KEY_CHROMA_KEY_LUMA_WEIGHT, 0.15f)
+            .coerceIn(0.0f, 1.0f)
+
+    /** Persists the brightness protection (luma weight) for Chroma Key. */
+    fun setChromaKeyLumaWeight(
+        context: Context,
+        lumaWeight: Float,
+    ) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putFloat(KEY_CHROMA_KEY_LUMA_WEIGHT, lumaWeight.coerceIn(0.0f, 1.0f))
+            .apply()
+    }
+
+    /** Reads the color despill strength for Chroma Key (0.0f to 1.0f). Default: 0.75f. */
+    fun getChromaKeyDespill(context: Context): Float =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getFloat(KEY_CHROMA_KEY_DESPILL, 0.75f)
+            .coerceIn(0.0f, 1.0f)
+
+    /** Persists the color despill strength for Chroma Key. */
+    fun setChromaKeyDespill(
+        context: Context,
+        despill: Float,
+    ) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putFloat(KEY_CHROMA_KEY_DESPILL, despill.coerceIn(0.0f, 1.0f))
+            .apply()
+    }
+
     /** Lê o modo de máscara do Passthrough (0=Off, 1=ChromaKey, 2=PackedAlpha). */
     fun getPassthroughMaskMode(context: Context): Int {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -338,6 +401,23 @@ object FeatureFlags {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putInt(KEY_PACKED_ALPHA_CHOKE, choke.coerceIn(0, 100))
+            .apply()
+    }
+
+    /** Reads the edge falloff softness for Packed Alpha (0.0f to 1.0f). Default: 0.30f. */
+    fun getPackedAlphaFalloff(context: Context): Float =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getFloat(KEY_PACKED_ALPHA_FALLOFF, 0.30f)
+            .coerceIn(0.0f, 1.0f)
+
+    /** Persists the edge falloff softness for Packed Alpha. */
+    fun setPackedAlphaFalloff(
+        context: Context,
+        falloff: Float,
+    ) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putFloat(KEY_PACKED_ALPHA_FALLOFF, falloff.coerceIn(0.0f, 1.0f))
             .apply()
     }
 

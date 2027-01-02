@@ -373,19 +373,23 @@ class VRModalPresentation(
      * Prepara e exibe o modal de configurações e estilo do Passthrough ([PassthroughSettingsModal]).
      */
     fun showPassthroughSettingsModal() {
-        val isEnabled = FeatureFlags.isEnabled(uiContext, FeatureFlags.Flag.PASSTHROUGH)
+        val isEnabled = activity.isEffectivePassthroughEnabled()
         val opacity = FeatureFlags.getPassthroughOpacity(uiContext)
         val isEdgeEnabled = FeatureFlags.getPassthroughEdgeRendering(uiContext)
         val isChromaEnabled = FeatureFlags.isEnabled(uiContext, FeatureFlags.Flag.CHROMA_KEY)
-        val chromaColor = FeatureFlags.getChromaKeyColor(uiContext)
-        val chromaSimilarity = FeatureFlags.getChromaKeySimilarity(uiContext)
-        val chromaSmoothness = FeatureFlags.getChromaKeySmoothness(uiContext)
+        val chromaColor = activity.getEffectiveChromaKeyColor()
+        val chromaSimilarity = activity.getEffectiveChromaKeySimilarity()
+        val chromaSmoothness = activity.getEffectiveChromaKeySmoothness()
+        val chromaMinSaturation = activity.getEffectiveChromaKeyMinSaturation()
+        val chromaLumaWeight = activity.getEffectiveChromaKeyLumaWeight()
+        val chromaDespill = activity.getEffectiveChromaKeyDespill()
 
         val currentMaskMode = activity.nativeGetChromaKeyMode()
         val isDetectedAlpha = activity.isCurrentVideoPackedAlpha()
         val packedAlphaOpacity = FeatureFlags.getPackedAlphaOpacityMultiplier(uiContext)
         val packedAlphaCutoff = FeatureFlags.getPackedAlphaCutoff(uiContext)
         val packedAlphaChoke = FeatureFlags.getPackedAlphaChoke(uiContext)
+        val packedAlphaFalloff = FeatureFlags.getPackedAlphaFalloff(uiContext)
 
         val modal =
             PassthroughSettingsModal(
@@ -399,9 +403,13 @@ class VRModalPresentation(
                 currentChromaColor = chromaColor,
                 currentChromaSimilarity = chromaSimilarity,
                 currentChromaSmoothness = chromaSmoothness,
+                currentChromaMinSaturation = chromaMinSaturation,
+                currentChromaLumaWeight = chromaLumaWeight,
+                currentChromaDespill = chromaDespill,
                 currentPackedAlphaOpacityMultiplier = packedAlphaOpacity,
                 currentPackedAlphaCutoff = packedAlphaCutoff,
                 currentPackedAlphaChoke = packedAlphaChoke,
+                currentPackedAlphaFalloff = packedAlphaFalloff,
                 onTogglePassthrough = { enabled ->
                     activity.setPassthroughEnabled(enabled)
                 },
@@ -422,22 +430,22 @@ class VRModalPresentation(
                     activity.nativeSetChromaKeyEnabled(enabled)
                 },
                 onChromaColorChanged = { color ->
-                    FeatureFlags.setChromaKeyColor(uiContext, color)
-                    if (activity.nativeGetChromaKeyMode() == 1) {
-                        activity.nativeSetChromaKeyColor(color)
-                    }
+                    activity.onVideoChromaColorChanged(color)
                 },
                 onChromaSimilarityChanged = { sim ->
-                    FeatureFlags.setChromaKeySimilarity(uiContext, sim)
-                    if (activity.nativeGetChromaKeyMode() == 1) {
-                        activity.nativeSetChromaKeySimilarity(sim)
-                    }
+                    activity.onVideoChromaSimilarityChanged(sim)
                 },
                 onChromaSmoothnessChanged = { smooth ->
-                    FeatureFlags.setChromaKeySmoothness(uiContext, smooth)
-                    if (activity.nativeGetChromaKeyMode() == 1) {
-                        activity.nativeSetChromaKeySmoothness(smooth)
-                    }
+                    activity.onVideoChromaSmoothnessChanged(smooth)
+                },
+                onChromaMinSaturationChanged = { minSat ->
+                    activity.onVideoChromaMinSaturationChanged(minSat)
+                },
+                onChromaLumaWeightChanged = { lumaWeight ->
+                    activity.onVideoChromaLumaWeightChanged(lumaWeight)
+                },
+                onChromaDespillChanged = { despill ->
+                    activity.onVideoChromaDespillChanged(despill)
                 },
                 onPackedAlphaOpacityChanged = { mult ->
                     FeatureFlags.setPackedAlphaOpacityMultiplier(uiContext, mult)
@@ -456,6 +464,10 @@ class VRModalPresentation(
                     if (activity.nativeGetChromaKeyMode() == 2) {
                         activity.nativeSetChromaKeyColor(choke)
                     }
+                },
+                onPackedAlphaFalloffChanged = { falloff ->
+                    FeatureFlags.setPackedAlphaFalloff(uiContext, falloff)
+                    activity.nativeSetPackedAlphaFalloff(falloff)
                 },
                 onAutoDetectChroma = { callback ->
                     activity.detectCurrentVideoChromaKey(callback)
