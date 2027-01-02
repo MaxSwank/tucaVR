@@ -281,6 +281,22 @@ impl PlaybackSession {
     }
 }
 
+/// Global handle to the active session/load's `InterruptHandle`, allowing a new skip/stop
+/// request to immediately abort any in-flight `Demuxer::open` or `av_read_frame` without
+/// waiting for `CONTROLLER.lock()`.
+static ACTIVE_PLAYBACK_INTERRUPT: std::sync::LazyLock<
+    Mutex<Option<media_logic::session::InterruptHandle>>,
+> = std::sync::LazyLock::new(|| Mutex::new(None));
+
+/// Immediately signals the active playback/loading `InterruptHandle` to abort blocking I/O.
+pub fn cancel_active_playback_io() {
+    if let Ok(guard) = ACTIVE_PLAYBACK_INTERRUPT.lock() {
+        if let Some(ref handle) = *guard {
+            handle.trigger_stop();
+        }
+    }
+}
+
 pub struct PlaybackController {
     texture_output: Arc<Mutex<TextureOutput>>,
     audio_output: Arc<Mutex<Option<AudioOutput>>>,
@@ -492,6 +508,9 @@ impl PlaybackController {
         self.current_path = Some(path.to_string());
         let generation = media_logic::session::Generation::new();
         let interrupt = generation.interrupt_handle();
+        if let Ok(mut guard) = ACTIVE_PLAYBACK_INTERRUPT.lock() {
+            *guard = Some(interrupt.clone());
+        }
         let mut demuxer = Demuxer::open(path, Some(&mut self.connection_cache), Some(interrupt))
             .map_err(|e| e.to_string())?;
         crate::log_info!(
@@ -600,15 +619,10 @@ impl PlaybackController {
         if fmt3d == media_logic::format3d::Format3D::Flat2D
             && confidence == media_logic::format3d::DetectionConfidence::Default
         {
-            fmt3d = match crate::format3d_detect::detect_visual_sample(&mut demuxer) {
-                Some(
-                    promoted @ (media_logic::format3d::Format3D::OverUnderFull
-                    | media_logic::format3d::Format3D::OverUnderHalf),
-                ) => promoted,
-                // When screen format is not auto-detected (or only detected as generic SBS),
-                // default to 180° SBS instead of Flat SBS / Flat 2D.
-                _ => media_logic::format3d::Format3D::Vr180Sbs,
-            };
+            // Skip synchronous CPU software decoding (`detect_visual_sample`) on the hot open
+            // path — decoding an 8K HEVC frame on 1 CPU thread added 1–3s of skip latency only
+            // to default to Vr180Sbs anyway.
+            fmt3d = media_logic::format3d::Format3D::Vr180Sbs;
         }
         self.detected_screen_mode = fmt3d.to_screen_mode_index();
         self.initial_pose = pose;

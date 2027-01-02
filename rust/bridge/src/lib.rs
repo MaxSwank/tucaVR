@@ -80,6 +80,21 @@ static DOWNLOAD_MANAGER: Lazy<Arc<protocols::download::DownloadManager>> =
 // arriscar contencao/deadlock com ele).
 static LOADING_COUNT: AtomicU32 = AtomicU32::new(0);
 
+// Monotonic generation counter for track-load requests. Bumped synchronously on every
+// `start_*_playback` and `stop_video_playback` so rapid skips immediately abort any in-flight
+// `Demuxer::open` / `av_read_frame` and drop stale queued loads without waiting for them.
+static LOAD_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn begin_load_generation() -> u64 {
+    let gen = LOAD_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    core::playback::cancel_active_playback_io();
+    gen
+}
+
+fn is_load_generation_current(gen: u64) -> bool {
+    LOAD_GENERATION.load(Ordering::SeqCst) == gen
+}
+
 /// Roda `f` numa thread separada com o contador de loading incrementado
 /// durante a execucao — usado em todo ponto que faz stop()+load()/seek()
 /// (reconexao de rede + reprobe do demuxer podem levar segundos, ver
@@ -1362,7 +1377,11 @@ pub extern "C" fn start_smb_playback(
         }
     };
 
+    let load_gen = begin_load_generation();
     spawn_loading(move || {
+        if !is_load_generation_current(load_gen) {
+            return;
+        }
         let internal_uri = target.to_internal();
         unsafe {
             log(
@@ -1378,9 +1397,18 @@ pub extern "C" fn start_smb_playback(
         reset_quality_for_new_video();
         DOWNLOAD_MANAGER.set_playback_active(true);
         if let Ok(mut controller) = CONTROLLER.lock() {
+            if !is_load_generation_current(load_gen) {
+                return;
+            }
             controller.stop();
+            if !is_load_generation_current(load_gen) {
+                return;
+            }
             apply_playback_preferences_before_load(&mut controller);
             if let Err(e) = controller.load_at(&internal_uri, f64::from(start_time_sec)) {
+                if !is_load_generation_current(load_gen) {
+                    return;
+                }
                 unsafe {
                     log(6, &format!("Error loading SMB video: {:?}", e));
                 }
@@ -1670,7 +1698,11 @@ pub extern "C" fn start_ftp_playback(
         }
     };
 
+    let load_gen = begin_load_generation();
     spawn_loading(move || {
+        if !is_load_generation_current(load_gen) {
+            return;
+        }
         let internal_uri = target.to_internal();
         unsafe {
             log(
@@ -1686,9 +1718,18 @@ pub extern "C" fn start_ftp_playback(
         reset_quality_for_new_video();
         DOWNLOAD_MANAGER.set_playback_active(true);
         if let Ok(mut controller) = CONTROLLER.lock() {
+            if !is_load_generation_current(load_gen) {
+                return;
+            }
             controller.stop();
+            if !is_load_generation_current(load_gen) {
+                return;
+            }
             apply_playback_preferences_before_load(&mut controller);
             if let Err(e) = controller.load_at(&internal_uri, f64::from(start_time_sec)) {
+                if !is_load_generation_current(load_gen) {
+                    return;
+                }
                 unsafe {
                     log(6, &format!("Error loading FTP video: {:?}", e));
                 }
@@ -1836,7 +1877,11 @@ pub extern "C" fn start_sftp_playback(
         return;
     }
 
+    let load_gen = begin_load_generation();
     spawn_loading(move || {
+        if !is_load_generation_current(load_gen) {
+            return;
+        }
         let internal_uri = target.to_internal();
         unsafe {
             log(
@@ -1852,9 +1897,18 @@ pub extern "C" fn start_sftp_playback(
         reset_quality_for_new_video();
         DOWNLOAD_MANAGER.set_playback_active(true);
         if let Ok(mut controller) = CONTROLLER.lock() {
+            if !is_load_generation_current(load_gen) {
+                return;
+            }
             controller.stop();
+            if !is_load_generation_current(load_gen) {
+                return;
+            }
             apply_playback_preferences_before_load(&mut controller);
             if let Err(e) = controller.load_at(&internal_uri, f64::from(start_time_sec)) {
+                if !is_load_generation_current(load_gen) {
+                    return;
+                }
                 unsafe {
                     log(6, &format!("Error loading SFTP video: {:?}", e));
                 }
@@ -2051,7 +2105,11 @@ pub extern "C" fn start_nfs_playback(
         }
     };
 
+    let load_gen = begin_load_generation();
     spawn_loading(move || {
+        if !is_load_generation_current(load_gen) {
+            return;
+        }
         let internal_uri = target.to_internal();
         unsafe {
             log(
@@ -2067,9 +2125,18 @@ pub extern "C" fn start_nfs_playback(
         reset_quality_for_new_video();
         DOWNLOAD_MANAGER.set_playback_active(true);
         if let Ok(mut controller) = CONTROLLER.lock() {
+            if !is_load_generation_current(load_gen) {
+                return;
+            }
             controller.stop();
+            if !is_load_generation_current(load_gen) {
+                return;
+            }
             apply_playback_preferences_before_load(&mut controller);
             if let Err(e) = controller.load_at(&internal_uri, f64::from(start_time_sec)) {
+                if !is_load_generation_current(load_gen) {
+                    return;
+                }
                 unsafe {
                     log(6, &format!("Error loading NFS video: {:?}", e));
                 }
@@ -2229,7 +2296,11 @@ pub extern "C" fn start_webdav_playback(
         }
     };
 
+    let load_gen = begin_load_generation();
     spawn_loading(move || {
+        if !is_load_generation_current(load_gen) {
+            return;
+        }
         let internal_uri = target.to_internal();
         unsafe {
             log(
@@ -2245,9 +2316,18 @@ pub extern "C" fn start_webdav_playback(
         reset_quality_for_new_video();
         DOWNLOAD_MANAGER.set_playback_active(true);
         if let Ok(mut controller) = CONTROLLER.lock() {
+            if !is_load_generation_current(load_gen) {
+                return;
+            }
             controller.stop();
+            if !is_load_generation_current(load_gen) {
+                return;
+            }
             apply_playback_preferences_before_load(&mut controller);
             if let Err(e) = controller.load_at(&internal_uri, f64::from(start_time_sec)) {
+                if !is_load_generation_current(load_gen) {
+                    return;
+                }
                 unsafe {
                     log(6, &format!("Error loading WebDAV video: {:?}", e));
                 }
@@ -2566,7 +2646,11 @@ pub extern "C" fn start_video_playback(path: *const std::os::raw::c_char, start_
         Err(_) => return,
     };
 
+    let load_gen = begin_load_generation();
     spawn_loading(move || {
+        if !is_load_generation_current(load_gen) {
+            return;
+        }
         unsafe {
             log(4, &format!("Loading video: {}", path_str));
         }
@@ -2577,9 +2661,18 @@ pub extern "C" fn start_video_playback(path: *const std::os::raw::c_char, start_
             DOWNLOAD_MANAGER.set_playback_active(true);
         }
         if let Ok(mut controller) = CONTROLLER.lock() {
+            if !is_load_generation_current(load_gen) {
+                return;
+            }
             controller.stop();
+            if !is_load_generation_current(load_gen) {
+                return;
+            }
             apply_playback_preferences_before_load(&mut controller);
             if let Err(e) = controller.load_at(&path_str, f64::from(start_time_sec)) {
+                if !is_load_generation_current(load_gen) {
+                    return;
+                }
                 unsafe {
                     log(6, &format!("Error loading video: {:?}", e));
                 }
@@ -2598,6 +2691,7 @@ pub extern "C" fn start_video_playback(path: *const std::os::raw::c_char, start_
 
 #[no_mangle]
 pub extern "C" fn stop_video_playback() {
+    begin_load_generation();
     DOWNLOAD_MANAGER.set_playback_active(false);
     if let Ok(mut qc) = QUALITY_CONTROLLER.lock() {
         qc.set_content_fps(0.0);

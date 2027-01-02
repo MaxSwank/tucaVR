@@ -2620,6 +2620,14 @@ class VRActivity : NativeActivity() {
             return true
         }
         if (current != null && candidate.historyKey() == current.historyKey()) return true
+        // Fallback: match by canonical filename key (handles URL-encoding differences or USB loopback URLs)
+        val candCanonical = canonicalSkipKeyFor(candidate)
+        if (!activeKey.isNullOrBlank() &&
+            candCanonical == com.tucavr.history.VideoProfileStore.normalizeKey(activeKey)
+        ) {
+            return true
+        }
+        if (current != null && candCanonical == canonicalSkipKeyFor(current)) return true
         return false
     }
 

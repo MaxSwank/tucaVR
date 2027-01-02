@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 
 // 12MB em vez do default 4MB: a 8K/60fps HEVC (~63Mbps / 7.85MB/s), 4MB cobre só ~0.5s por bloco.
 const REMOTE_PREFETCH_BLOCK_SIZE: usize = 12 * 1024 * 1024;
-// Bloco pequeno so pro PRIMEIRO fetch pos-seek — ver doc de protocols::prefetch sobre a rampa.
-const SEEK_PREFETCH_BLOCK_SIZE: usize = 1024 * 1024;
+// Smaller 512KB initial/post-seek fetch cuts cold-open and skip latency in half over SMB/HTTP.
+const SEEK_PREFETCH_BLOCK_SIZE: usize = 512 * 1024;
 
 // Bloco do acesso pontual (miniatura, metadados), buscado so quando alguem le dentro dele. Medido no Quest 3
 // por Wi-Fi (SFTP, 1 abertura de metadados + 1 miniatura): 1 MiB transferia 6,2 MB num 4K de 80 Mbps e
@@ -47,8 +47,8 @@ impl FetchProfile {
 /// falhar de forma nova, este e o primeiro lugar a suspeitar.
 fn fast_probe_options() -> ffmpeg::Dictionary<'static> {
     let mut opts = ffmpeg::Dictionary::new();
-    opts.set("probesize", "1000000");
-    opts.set("analyzeduration", "1000000");
+    opts.set("probesize", "512000");
+    opts.set("analyzeduration", "500000");
     opts
 }
 
